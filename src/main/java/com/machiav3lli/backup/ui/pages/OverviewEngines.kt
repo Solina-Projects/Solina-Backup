@@ -34,11 +34,14 @@ import com.machiav3lli.backup.NeoApp
 import com.machiav3lli.backup.SolinaNative
 import com.machiav3lli.backup.data.entity.Package
 import com.machiav3lli.backup.data.entity.StorageFile
+import com.machiav3lli.backup.data.preferences.pref_password
 import com.machiav3lli.backup.utils.backupDirConfigured
 import com.machiav3lli.backup.utils.extensions.Android
 import java.io.File
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Date
@@ -101,6 +104,44 @@ private fun jsonEscape(value: String): String =
  * `manifestJson` uses absolute paths (as written by [copyMediaToBackup]);
  * verification hashes each file with the Rust engine (Kotlin fallback).
  */
+/**
+ * PBKDF2 key (hex) for encrypting Home exports. Salt is a fixed, public
+ * app constant: the secret is the user password.
+ */
+private fun exportKeyHex(password: String): String {
+    val salt = "SolinaBackup/v1".toByteArray(Charsets.UTF_8)
+    val spec = PBEKeySpec(password.toCharArray(), salt, 310_000, 256)
+    val key = SecretKeyFactory.getInstance("PBKDF2withHmacSHA256").generateSecret(spec).encoded
+    return key.joinToString("") { "%02x".format(it) }
+}
+
+private fun exportPassword(): String? =
+    runCatching { pref_password.value }.getOrNull()?.takeIf { it.isNotBlank() }
+
+/**
+ * Encrypt an already-written export file in place (plain file removed).
+ * Output: <name>.enc (chunked AES-GCM) + <name>.enc.sha256 sidecar.
+ */
+fun encryptExportFile(file: File): Boolean {
+    if (!file.isFile) return false
+    val password = exportPassword() ?: return false
+    val encPath = file.absolutePath + ".enc"
+    val ok = SolinaNative.aesEncryptFile(file.absolutePath, encPath, exportKeyHex(password))
+    if (ok) {
+        val hash = SolinaNative.sha256File(encPath)
+        runCatching {
+            File(encPath + ".sha256").writeText("$hash  ${file.name}.enc\n")
+        }
+        file.delete()
+    }
+    return ok
+}
+
+fun decryptExportFile(encFile: File, output: File): Boolean {
+    val password = exportPassword() ?: return false
+    return SolinaNative.aesDecryptFile(encFile.absolutePath, output.absolutePath, exportKeyHex(password))
+}
+
 fun verifyExportManifest(manifestJson: String): Boolean =
     SolinaNative.verifyManifest(manifestJson)
 
@@ -468,6 +509,7 @@ fun exportContactsVCard(context: Context): Result<ExportResult> {
         runCatching {
             dir.createFile("$fileName.sha256", "text/plain").writeText("$hash  $fileName\n")
         }
+        runCatching { dir.findFile(fileName)?.path?.let { encryptExportFile(File(it)) } }
         Result.success(ExportResult(count, bytes.size.toLong(), fileName, sha256 = hash))
     } catch (e: SecurityException) {
         Result.failure(e)
@@ -703,6 +745,7 @@ fun writeSystemSnapshot(context: Context): Result<ExportResult> {
         runCatching {
             dir.createFile("$fileName.sha256", "text/plain").writeText("$hash  $fileName\n")
         }
+        runCatching { dir.findFile(fileName)?.path?.let { encryptExportFile(File(it)) } }
         Result.success(ExportResult(1, text.toByteArray().size.toLong(), fileName, sha256 = hash))
     } catch (e: Throwable) {
         Result.failure(e)
