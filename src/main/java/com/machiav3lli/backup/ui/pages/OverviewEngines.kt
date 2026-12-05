@@ -146,6 +146,21 @@ fun decryptExportFile(encFile: File, output: File): Boolean {
 fun verifyExportManifest(manifestJson: String): Boolean =
     SolinaNative.verifyManifest(manifestJson)
 
+/**
+ * On-demand verification: hash every file of the newest media manifest and
+ * compare with the recorded SHA-256 values (moved out of the copy path, which
+ * now hashes in a single pass).
+ */
+fun verifyLatestMediaManifest(): Boolean {
+    val dir = backupRootOrNull()?.findFile("SolinaBackup-media")
+        ?: return false
+    val manifest = dir.listFiles()
+        ?.filter { it.name.startsWith("SolinaBackup-media-manifest") && it.name.endsWith(".json") }
+        ?.maxByOrNull { it.name }
+        ?: return false
+    return verifyExportManifest(manifest.readText())
+}
+
 fun formatBytes(context: Context, bytes: Long): String =
     Formatter.formatFileSize(context, bytes)
 
