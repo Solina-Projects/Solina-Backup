@@ -715,6 +715,33 @@ private fun CategoryDialog(
         }
     }
 
+    // Contacts restore: pick a .vcf and batch-import it.
+    val contactsRestorePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let { vcfUri ->
+        running = "restore-contacts"
+        result = null
+        scope.launch(Dispatchers.IO) {
+            val outcome = importContactsVCard(context, vcfUri)
+            withContext(Dispatchers.Main) {
+                running = null
+                result = outcome.fold(
+                    onSuccess = {
+                        context.getString(R.string.solina_contacts_imported, it.imported)
+                    },
+                    onFailure = {
+                        context.getString(R.string.solina_backup_failed, it.message ?: "")
+                    }
+                )
+                toast(result ?: "")
+            }
+        }
+    } }
+
+    fun runContactsRestore() {
+        contactsRestorePicker.launch(arrayOf("text/vcard", "text/x-vcard", "text/*", "*/*"))
+    }
+
     fun runContactsBackup() {
         running = "contacts"
         result = null
@@ -884,6 +911,14 @@ private fun CategoryDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(text = stringResource(R.string.solina_backup_now))
+                        }
+
+                        OutlinedButton(
+                            onClick = { runContactsRestore() },
+                            enabled = running == null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(text = stringResource(R.string.solina_contacts_restore))
                         }
                     }
 
