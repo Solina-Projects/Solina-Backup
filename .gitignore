@@ -12,3 +12,4 @@ release/
 neo/
 debug/
 *.salive
+rust/*/target/

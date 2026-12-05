@@ -693,7 +693,7 @@ private fun CategoryDialog(
                                 R.string.solina_cat_media_sub,
                                 it.count,
                                 formatBytes(context, it.bytes)
-                            )
+                            ) + if (it.verified) " · SHA-256 ✓" else ""
                         )
                     },
                     onFailure = {
@@ -726,7 +726,8 @@ private fun CategoryDialog(
                     onSuccess = {
                         context.getString(
                             R.string.solina_backup_done,
-                            context.getString(R.string.solina_cat_contacts_sub, it.count)
+                            context.getString(R.string.solina_cat_contacts_sub, it.count) +
+                                (it.sha256?.let { hash -> " · SHA-256 ${hash.take(12)}…" } ?: "")
                         )
                     },
                     onFailure = {
@@ -749,7 +750,8 @@ private fun CategoryDialog(
                     onSuccess = {
                         context.getString(
                             R.string.solina_backup_done,
-                            it.fileName
+                            it.fileName +
+                                (it.sha256?.let { hash -> " · SHA-256 ${hash.take(12)}…" } ?: "")
                         )
                     },
                     onFailure = {

@@ -55,7 +55,7 @@ android {
     compileSdkMinor = 1
 
     defaultConfig {
-        applicationId = "com.machiav3lli.backup"
+        applicationId = "app.solina.backup"
         minSdk = 26
         targetSdk = 36
         versionCode = 8401
@@ -101,7 +101,7 @@ android {
         variant.outputs.forEach { output ->
             output.outputFileName.set(
                 output.versionName.map { name ->
-                    "Neo_Backup_${name}_${variant.buildType}.apk"
+                    "Solina_Backup_${name}_${variant.buildType}.apk"
                 }
             )
         }

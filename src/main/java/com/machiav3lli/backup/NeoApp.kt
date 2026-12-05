@@ -356,7 +356,7 @@ class NeoApp : Application(), KoinStartup {
                     }"
                     if (tag.contains("TraceUtils"))
                         tag = ""
-                    return "NeoBackup>$tag"
+                    return "SolinaBackup>$tag"
                 }
             })
         }
@@ -517,7 +517,7 @@ class NeoApp : Application(), KoinStartup {
         // if any background work is to be done
         private var theWakeLock: PowerManager.WakeLock? = null
         private var wakeLockNested = AtomicInteger(0)
-        private const val WAKELOCK_TAG = "NeoBackup:Application"
+        private const val WAKELOCK_TAG = "SolinaBackup:Application"
 
         // count the nesting levels
         // might be difficult sometimes, because

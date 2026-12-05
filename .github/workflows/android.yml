@@ -46,6 +46,38 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # --- Solina native core (Rust) -------------------------------------------
+      # rust/solina-core builds libsolina_core.so for arm64-v8a (POCO F3) with
+      # cargo-ndk and drops it into src/main/jniLibs, which Gradle packages
+      # automatically. If this step ever fails, the Kotlin fallback in
+      # SolinaFallback.kt keeps the app working — but the step must stay green
+      # for the Rust engine to ship in the APK.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk
+
+      - name: Install Android NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          fi
+          "$SDKMANAGER" "ndk;27.2.12479018"
+
+      - name: Rust unit tests
+        run: cargo test --manifest-path rust/solina-core/Cargo.toml --locked
+
+      - name: Build Rust core for arm64-v8a
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          cd rust/solina-core
+          cargo ndk -t arm64-v8a -o ../../src/main/jniLibs build --release
+          ls -lh ../../src/main/jniLibs/arm64-v8a/
+
       - name: Unit tests + debug APK
         run: ./gradlew :testDebugUnitTest :assembleDebug --stacktrace
 

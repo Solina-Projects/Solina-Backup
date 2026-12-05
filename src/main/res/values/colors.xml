@@ -2,9 +2,7 @@
 <resources>
     <color name="app_primary_base">#E9ECEF</color>
     <color name="app_primary_inverse">#323639</color>
-    <color name="ic_launcher_background">#FFF9FB</color>
-    <color name="ic_launcher_foreground_red">#C04</color>
-    <color name="ic_launcher_foreground_blue">#36A</color>
+    <color name="ic_launcher_background">#7C3AED</color>
     <color name="ic_background_alpha">#55FFFFFF</color>
 
     <color name="ic_exodus">#AB47BC</color>
@@ -30,8 +28,8 @@
     <color name="ic_updated">#FF0000</color>
     <color name="ic_updated_trans">#80FF0000</color>
 
-    <color name="accent_0">#EE2255</color>
-    <color name="accent_0_trans">#80EE2255</color>
+    <color name="accent_0">#7C3AED</color>
+    <color name="accent_0_trans">#807C3AED</color>
     <color name="accent_1">#882DAE</color>
     <color name="accent_1_trans">#80882DAE</color>
     <color name="accent_2">#4750B3</color>

@@ -31,6 +31,7 @@ import android.provider.Settings
 import android.provider.Telephony
 import android.text.format.Formatter
 import com.machiav3lli.backup.NeoApp
+import com.machiav3lli.backup.SolinaNative
 import com.machiav3lli.backup.data.entity.Package
 import com.machiav3lli.backup.data.entity.StorageFile
 import com.machiav3lli.backup.utils.backupDirConfigured
@@ -78,7 +79,28 @@ data class CategoryStats(
     val systemSpecials: List<SpecialStat>,
 )
 
-data class ExportResult(val count: Int, val bytes: Long, val fileName: String)
+data class ExportResult(
+    val count: Int,
+    val bytes: Long,
+    val fileName: String,
+    /** SHA-256 of the exported bytes (Rust engine, Kotlin fallback), if hashed. */
+    val sha256: String? = null,
+    /** True when the written files were re-hashed and matched the manifest. */
+    val verified: Boolean = false,
+)
+
+/** Escape a string for inclusion in a JSON string literal. */
+private fun jsonEscape(value: String): String =
+    value.replace("\\", "\\\\").replace("\"", "\\\"")
+        .replace("\n", "\\n").replace("\r", "\\r")
+
+/**
+ * Verify a Solina export manifest against the files on disk.
+ * `manifestJson` uses absolute paths (as written by [copyMediaToBackup]);
+ * verification hashes each file with the Rust engine (Kotlin fallback).
+ */
+fun verifyExportManifest(manifestJson: String): Boolean =
+    SolinaNative.verifyManifest(manifestJson)
 
 fun formatBytes(context: Context, bytes: Long): String =
     Formatter.formatFileSize(context, bytes)
@@ -373,7 +395,7 @@ private fun vcardEscape(value: String): String =
 
 /**
  * Real contacts backup: reads every contact (name + phones + emails) and
- * writes one vCard file into the backup directory ("solina" folder).
+ * writes one vCard file into the backup directory ("SolinaBackup" folder).
  * Returns the number of contacts and the file size.
  */
 fun exportContactsVCard(context: Context): Result<ExportResult> {
@@ -434,10 +456,17 @@ fun exportContactsVCard(context: Context): Result<ExportResult> {
             }
         }
         val fileName = "contacts-${timestampFileSuffix()}.vcf"
-        val dir = root.ensureDirectory("solina")
+        val dir = root.ensureDirectory("SolinaBackup")
+        val bytes = cards.toString().toByteArray()
         val ok = dir.createFile(fileName, "text/vcard").writeText(cards.toString())
         if (!ok) return Result.failure(IllegalStateException("could not write $fileName"))
-        Result.success(ExportResult(count, cards.toString().toByteArray().size.toLong(), fileName))
+        // Hash the exact exported bytes with the Rust engine (Kotlin fallback)
+        // and leave a .sha256 sidecar next to the export for later verification.
+        val hash = SolinaNative.sha256Bytes(bytes)
+        runCatching {
+            dir.createFile("$fileName.sha256", "text/plain").writeText("$hash  $fileName\n")
+        }
+        Result.success(ExportResult(count, bytes.size.toLong(), fileName, sha256 = hash))
     } catch (e: SecurityException) {
         Result.failure(e)
     } catch (e: Throwable) {
@@ -529,7 +558,12 @@ fun listMediaItems(context: Context): List<MediaItem> {
 
 /**
  * Real photo/video backup: copies every listed media file into the backup
- * directory ("solina-media" folder). Reports progress as (copied, total).
+ * directory ("SolinaBackup-media" folder). Reports progress as (copied, total).
+ *
+ * Each copied file is hashed with the Rust engine (Kotlin fallback) when the
+ * destination is a real file on disk, and a manifest JSON
+ * (SolinaBackup-media-manifest-<timestamp>.json) with name/size/SHA-256 per file is
+ * written next to the copies and immediately re-verified by re-hashing.
  */
 fun copyMediaToBackup(
     context: Context,
@@ -539,10 +573,12 @@ fun copyMediaToBackup(
         ?: return Result.failure(IllegalStateException("backup location not configured"))
     return try {
         val items = listMediaItems(context)
-        val dir = root.ensureDirectory("solina-media")
+        val dir = root.ensureDirectory("SolinaBackup-media")
         var copied = 0
         var bytes = 0L
         var failed = 0
+        val manifestEntries = StringBuilder()
+        var allHashed = items.isNotEmpty()
         items.forEachIndexed { index, item ->
             try {
                 var name = item.displayName
@@ -565,6 +601,18 @@ fun copyMediaToBackup(
                     } ?: throw IllegalStateException("cannot read ${item.contentUri}")
                 bytes += written
                 copied++
+                // Hash the copied file with the Rust engine when the
+                // destination is a real file on disk (file-backed backup dir).
+                val targetPath = target.path?.let { File(it) }
+                    ?.takeIf { it.isFile }?.absolutePath
+                val hash = targetPath?.let { SolinaNative.sha256File(it) }
+                if (hash == null) allHashed = false
+                manifestEntries.append(
+                    "    {\"path\": \"${jsonEscape(targetPath ?: name)}\", " +
+                        "\"name\": \"${jsonEscape(name)}\", " +
+                        "\"size\": $written, " +
+                        "\"sha256\": ${if (hash != null) "\"$hash\"" else "null"}},\n"
+                )
             } catch (_: Throwable) {
                 failed++
             }
@@ -572,8 +620,30 @@ fun copyMediaToBackup(
         }
         if (copied == 0 && failed > 0)
             Result.failure(IllegalStateException("$failed files failed to copy"))
-        else
-            Result.success(ExportResult(copied, bytes, "solina-media"))
+        else {
+            // Write + immediately verify the manifest (only verifiable when
+            // every entry was hashed from a real file path).
+            var verified = false
+            var manifestName = ""
+            if (manifestEntries.isNotEmpty()) {
+                val manifestJson = StringBuilder()
+                    .append("{\n  \"app\": \"Solina Backup\",\n  \"engine\": \"${SolinaNative.engineName()}\",\n")
+                    .append("  \"date\": \"${timestampFileSuffix()}\",\n  \"files\": [\n")
+                    .append(manifestEntries.trimEnd(',', '\n'))
+                    .append("\n  ]\n}\n")
+                    .toString()
+                manifestName = "SolinaBackup-media-manifest-${timestampFileSuffix()}.json"
+                runCatching {
+                    dir.createFile(manifestName, "application/json").writeText(manifestJson)
+                }
+                if (allHashed) {
+                    verified = verifyExportManifest(manifestJson)
+                }
+            }
+            Result.success(
+                ExportResult(copied, bytes, manifestName, verified = verified)
+            )
+        }
     } catch (e: Throwable) {
         Result.failure(e)
     }
@@ -583,7 +653,7 @@ fun copyMediaToBackup(
 
 /**
  * Real system backup that needs no root: a JSON snapshot of readable system
- * settings + device info, written into the backup directory ("solina" folder).
+ * settings + device info, written into the backup directory ("SolinaBackup" folder).
  * Root-only system data (Wi-Fi passwords, wallpaper, accounts, bluetooth)
  * is backed up by Neo's own special packages instead (see System category).
  */
@@ -631,10 +701,16 @@ fun writeSystemSnapshot(context: Context): Result<ExportResult> {
         json.append("}\n")
         val text = json.toString()
         val fileName = "system-snapshot-${timestampFileSuffix()}.json"
-        val dir = root.ensureDirectory("solina")
+        val dir = root.ensureDirectory("SolinaBackup")
         val ok = dir.createFile(fileName, "application/json").writeText(text)
         if (!ok) return Result.failure(IllegalStateException("could not write $fileName"))
-        Result.success(ExportResult(1, text.toByteArray().size.toLong(), fileName))
+        // Hash the exact snapshot bytes with the Rust engine (Kotlin fallback)
+        // and leave a .sha256 sidecar next to the export for later verification.
+        val hash = SolinaNative.sha256Bytes(text.toByteArray())
+        runCatching {
+            dir.createFile("$fileName.sha256", "text/plain").writeText("$hash  $fileName\n")
+        }
+        Result.success(ExportResult(1, text.toByteArray().size.toLong(), fileName, sha256 = hash))
     } catch (e: Throwable) {
         Result.failure(e)
     }

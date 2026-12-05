@@ -86,7 +86,7 @@ object SystemUtils {
     fun Context.share(text: String, subject: String? = null, asFile: Boolean = true) {
         if (asFile) {
             getExternalFilesDir(DIRECTORY_DOWNLOADS)
-                ?.resolve("NeoBackup-share.txt")
+                ?.resolve("SolinaBackup-share.txt")
                 ?.also { it.writeText(text) }
                 ?.let { share(StorageFile(it)) }
             return
@@ -100,12 +100,12 @@ object SystemUtils {
                     type = "text/plain"
                     flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
                     if (subject.isNullOrEmpty())
-                        putExtra(Intent.EXTRA_SUBJECT, "[NeoBackup]")
+                        putExtra(Intent.EXTRA_SUBJECT, "[Solina Backup]")
                     else
                         putExtra(Intent.EXTRA_SUBJECT, subject)
                     putExtra(Intent.EXTRA_TEXT, text)
                 }
-                val shareIntent = Intent.createChooser(sendIntent, subject ?: "NeoBackup")
+                val shareIntent = Intent.createChooser(sendIntent, subject ?: "Solina Backup")
                 NeoApp.activity?.startActivity(shareIntent)
             } catch (e: Throwable) {
                 LogsHandler.unexpectedException(e)
@@ -130,7 +130,7 @@ object SystemUtils {
                     action = Intent.ACTION_SEND
                     type = "text/plain"
                     flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    putExtra(Intent.EXTRA_SUBJECT, "[NeoBackup] ${file.name}")
+                    putExtra(Intent.EXTRA_SUBJECT, "[Solina Backup] ${file.name}")
                     if (asFile)
                         putExtra(Intent.EXTRA_STREAM, file.uri)  // send as file
                     else

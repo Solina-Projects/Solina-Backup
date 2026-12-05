@@ -1,0 +1,27 @@
+[package]
+name = "solina_core"
+version = "0.1.0"
+edition = "2021"
+description = "Solina Backup native core: hashing, encryption and archive helpers (Rust via JNI)"
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "solina_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aes-gcm = { version = "0.10", features = ["aes"] }
+blake3 = "1.8"
+flate2 = "1.1"
+getrandom = "0.2"
+hex = "0.4"
+jni = "0.21"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
