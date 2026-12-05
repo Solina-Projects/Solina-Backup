@@ -83,9 +83,6 @@ object SolinaFallback {
 
     //----------------------------------------------------------------------------------- AES-GCM
 
-    private const val NONCE_LEN = 12
-    private const val TAG_BITS = 128
-
     // Chunked format (must stay byte-identical with the Rust engine):
     // magic "SLIN1" || per chunk: nonce(12) || len u32 BE || ct+tag.
     // Nonces are base_nonce XOR counter_be64; legacy single-shot files
