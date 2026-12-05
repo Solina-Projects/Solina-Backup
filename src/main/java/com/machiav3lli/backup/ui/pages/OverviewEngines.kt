@@ -35,7 +35,7 @@ import com.machiav3lli.backup.NeoApp
 import com.machiav3lli.backup.SolinaNative
 import com.machiav3lli.backup.data.entity.Package
 import com.machiav3lli.backup.data.entity.StorageFile
-import com.machiav3lli.backup.data.preferences.pref_password
+import com.machiav3lli.backup.data.preferences.NeoPrefs
 import com.machiav3lli.backup.utils.backupDirConfigured
 import com.machiav3lli.backup.utils.extensions.Android
 import java.io.File
@@ -47,6 +47,7 @@ import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
+import org.koin.java.KoinJavaComponent.get
 
 /**
  * Real engines behind the new Home overview (Solina Backup).
@@ -117,7 +118,7 @@ private fun exportKeyHex(password: String): String {
 }
 
 private fun exportPassword(): String? =
-    runCatching { pref_password.value }.getOrNull()?.takeIf { it.isNotBlank() }
+    runCatching { get<NeoPrefs>(NeoPrefs::class.java).password.value }.getOrNull()?.takeIf { it.isNotBlank() }
 
 /**
  * Encrypt an already-written export file in place (plain file removed).
@@ -155,8 +156,8 @@ fun verifyLatestMediaManifest(): Boolean {
     val dir = backupRootOrNull()?.findFile("SolinaBackup-media")
         ?: return false
     val manifest = dir.listFiles()
-        ?.filter { it.name.startsWith("SolinaBackup-media-manifest") && it.name.endsWith(".json") }
-        ?.maxByOrNull { it.name }
+        ?.filter { it.name?.startsWith("SolinaBackup-media-manifest") == true && it.name?.endsWith(".json") == true }
+        ?.maxByOrNull { it.name.orEmpty() }
         ?: return false
     return verifyExportManifest(manifest.readText())
 }
@@ -721,7 +722,6 @@ fun copyMediaToBackup(
         var bytes = 0L
         var failed = 0
         val manifestEntries = StringBuilder()
-        var allHashed = items.isNotEmpty()
         items.forEachIndexed { index, item ->
             try {
                 val displayName = item.displayName
@@ -747,18 +747,21 @@ fun copyMediaToBackup(
                 val hash = digest.digest().joinToString("") { "%02x".format(it) }
 
                 // Content-addressed dedup: keep one physical copy per hash.
-                val dedupName = "$stem__${hash.take(12)}$ext"
+                val dedupName = "${stem}__${hash.take(12)}$ext"
                 val existing = target.path != dedupName && dir.findFile(dedupName) != null
-                if (existing) {
-                    // duplicate content of an earlier run/file: drop this copy
-                    target.delete()
-                } else {
-                    runCatching { target.renameTo(dedupName) }
+                val storedName = when {
+                    existing -> {
+                        // Duplicate content of an earlier run/file: reuse it.
+                        target.delete()
+                        dedupName
+                    }
+                    runCatching { target.renameTo(dedupName) }.getOrDefault(false) -> dedupName
+                    else -> displayName
                 }
                 bytes += written
                 copied++
                 manifestEntries.append(
-                    "    {\"path\": \"${jsonEscape(dedupName)}\", " +
+                    "    {\"path\": \"${jsonEscape(storedName)}\", " +
                         "\"name\": \"${jsonEscape(displayName)}\", " +
                         "\"size\": $written, " +
                         "\"sha256\": \"$hash\"},\n"
@@ -771,11 +774,30 @@ fun copyMediaToBackup(
         if (copied == 0 && failed > 0)
             Result.failure(IllegalStateException("$failed files failed to copy"))
         else {
-            // Manifest hashes were computed in the same pass as the copy,
-            // so no immediate re-verification read is needed. Full on-demand
-            // verification lives in Tools (verifyLatestSolinaManifests).
+            // Persist a manifest from the hashes collected during the copy pass.
+            var manifestName = ""
+            var verified = false
+            if (manifestEntries.isNotEmpty()) {
+                manifestName = "SolinaBackup-media-manifest-${timestampFileSuffix()}.json"
+                val manifestJson = buildString {
+                    append("{\n  \"app\": \"Solina Backup\",\n")
+                    append("  \"engine\": \"${SolinaNative.engineName()}\",\n")
+                    append("  \"date\": \"${timestampFileSuffix()}\",\n")
+                    append("  \"baseDir\": \"${jsonEscape(dir.path.orEmpty())}\",\n")
+                    append("  \"files\": [\n")
+                    append(manifestEntries.toString().trimEnd(',', '\n'))
+                    append("\n  ]\n}\n")
+                }
+                val writtenManifest = runCatching {
+                    dir.createFile(manifestName, "application/json").writeText(manifestJson)
+                }.getOrDefault(false)
+                verified = writtenManifest &&
+                    dir.path?.let { File(it).isDirectory } == true &&
+                    verifyExportManifest(manifestJson)
+                if (!writtenManifest) manifestName = ""
+            }
             Result.success(
-                ExportResult(copied, bytes, manifestName, verified = manifestEntries.isNotEmpty())
+                ExportResult(copied, bytes, manifestName, verified = verified)
             )
         }
     } catch (e: Throwable) {
