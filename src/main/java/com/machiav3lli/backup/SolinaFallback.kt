@@ -230,8 +230,12 @@ object SolinaFallback {
                         }
                     }
                 }
-                // skip data blocks (incl. pax 'x'/'g' headers and other types)
-                var toSkip = ((size + BLOCK - 1) / BLOCK) * BLOCK
+                // skip the rest of the entry: for regular files the `size`
+                // data bytes were already consumed, so only the padding to
+                // the next 512-byte block remains; other entry types are
+                // skipped whole (data + padding).
+                val dataBlocks = ((size + BLOCK - 1) / BLOCK) * BLOCK
+                var toSkip = if (type == '0' || type == '\u0000') dataBlocks - size else dataBlocks
                 val skipBuf = ByteArray(8192)
                 while (toSkip > 0) {
                     val n = gzip.read(skipBuf, 0, minOf(skipBuf.size.toLong(), toSkip).toInt())
