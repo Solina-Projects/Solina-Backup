@@ -17,6 +17,7 @@
  */
 package com.machiav3lli.backup.ui.pages
 
+import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
@@ -447,6 +448,38 @@ fun exportContactsVCard(context: Context): Result<ExportResult> {
     return try {
         val cr = context.contentResolver
         val cards = StringBuilder()
+        // Preload all phones/emails in one query (avoids N+1 per-contact queries).
+        val phonesByContact = mutableMapOf<String, List<String>>()
+        val emailsByContact = mutableMapOf<String, List<String>>()
+        cr.query(
+            ContactsContract.Data.CONTENT_URI,
+            arrayOf(
+                ContactsContract.Data.CONTACT_ID,
+                ContactsContract.Data.MIMETYPE,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Email.ADDRESS
+            ),
+            "${ContactsContract.Data.MIMETYPE} = ? OR ${ContactsContract.Data.MIMETYPE} = ?",
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE
+            ),
+            null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val cid = c.getString(0)
+                when (c.getString(1)) {
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE ->
+                        c.getString(2)?.let {
+                            phonesByContact[cid] = (phonesByContact[cid] ?: emptyList()) + it
+                        }
+                    ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE ->
+                        c.getString(3)?.let {
+                            emailsByContact[cid] = (emailsByContact[cid] ?: emptyList()) + it
+                        }
+                }
+            }
+        }
         var count = 0
         cr.query(
             ContactsContract.Contacts.CONTENT_URI,
@@ -463,36 +496,11 @@ fun exportContactsVCard(context: Context): Result<ExportResult> {
                 val name = cursor.getString(nameIdx) ?: ""
                 cards.append("BEGIN:VCARD\r\nVERSION:3.0\r\n")
                 cards.append("FN:${vcardEscape(name)}\r\n")
-                cr.query(
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                    arrayOf(
-                        ContactsContract.CommonDataKinds.Phone.NUMBER,
-                        ContactsContract.CommonDataKinds.Phone.TYPE
-                    ),
-                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
-                    arrayOf(id), null
-                )?.use { phones ->
-                    while (phones.moveToNext()) {
-                        val number = phones.getString(0) ?: continue
-                        val type = when (phones.getInt(1)) {
-                            ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE -> "CELL"
-                            ContactsContract.CommonDataKinds.Phone.TYPE_HOME -> "HOME"
-                            ContactsContract.CommonDataKinds.Phone.TYPE_WORK -> "WORK"
-                            else -> "VOICE"
-                        }
-                        cards.append("TEL;TYPE=$type:${vcardEscape(number)}\r\n")
-                    }
+                phonesByContact[id]?.forEach { number ->
+                    cards.append("TEL;TYPE=VOICE:${vcardEscape(number)}\r\n")
                 }
-                cr.query(
-                    ContactsContract.CommonDataKinds.Email.CONTENT_URI,
-                    arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS),
-                    "${ContactsContract.CommonDataKinds.Email.CONTACT_ID} = ?",
-                    arrayOf(id), null
-                )?.use { emails ->
-                    while (emails.moveToNext()) {
-                        val address = emails.getString(0) ?: continue
-                        cards.append("EMAIL:${vcardEscape(address)}\r\n")
-                    }
+                emailsByContact[id]?.forEach { address ->
+                    cards.append("EMAIL:${vcardEscape(address)}\r\n")
                 }
                 cards.append("END:VCARD\r\n")
                 count++
@@ -518,6 +526,82 @@ fun exportContactsVCard(context: Context): Result<ExportResult> {
     }
 }
 
+//------------------------------------------------------------------------------------------ contacts restore
+
+data class ContactsImportResult(val imported: Int, val skipped: Int)
+
+/**
+ * Parse a simple vCard 3.0 file (FN/N, TEL, EMAIL) and batch-insert contacts
+ * via ContentProviderOperations. Needs READ_CONTACTS + WRITE_CONTACTS.
+ */
+fun importContactsVCard(context: Context, vcfUri: Uri): Result<ContactsImportResult> {
+    return try {
+        val text = context.contentResolver.openInputStream(vcfUri)
+            ?.bufferedReader(Charsets.UTF_8)?.readText()
+            ?: return Result.failure(IllegalStateException("cannot read vcf"))
+        val ops = mutableListOf<ContentProviderOperation>()
+        var imported = 0
+        var skipped = 0
+        fun esc(s: String) = s.replace("\\;", ";").replace("\\,", ",").replace("\\n", "\n")
+        text.split("BEGIN:VCARD").forEach { block ->
+            if (block.isBlank()) return@forEach
+            var name = ""
+            val tels = mutableListOf<String>()
+            val emails = mutableListOf<String>()
+            block.lines().forEach { raw ->
+                val line = raw.trim()
+                val colon = line.indexOf(':')
+                if (colon <= 0) return@forEach
+                val key = line.substringBefore(':')
+                val value = esc(line.substringAfter(':'))
+                when {
+                    key.equals("FN", true) || key.startsWith("FN;", true) -> name = value
+                    key.startsWith("N", true) && name.isEmpty() && !key.startsWith("NOTE", true) ->
+                        name = value.substringBefore(';')
+                    key.startsWith("TEL", true) -> if (value.isNotBlank()) tels += value
+                    key.startsWith("EMAIL", true) -> if (value.isNotBlank()) emails += value
+                }
+            }
+            if (name.isBlank() && tels.isEmpty() && emails.isEmpty()) {
+                skipped++
+                return@forEach
+            }
+            val idx = ops.size
+            ops += ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
+                .build()
+            if (name.isNotBlank()) ops += ContentProviderOperation
+                .newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, idx)
+                .withValue(ContactsContract.Data.MIMETYPE,
+                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name)
+                .build()
+            tels.forEach { tel -> ops += ContentProviderOperation
+                .newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, idx)
+                .withValue(ContactsContract.Data.MIMETYPE,
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, tel)
+                .build() }
+            emails.forEach { mail -> ops += ContentProviderOperation
+                .newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, idx)
+                .withValue(ContactsContract.Data.MIMETYPE,
+                    ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.Email.ADDRESS, mail)
+                .build() }
+            imported++
+        }
+        context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ArrayList(ops))
+        Result.success(ContactsImportResult(imported, skipped))
+    } catch (e: SecurityException) {
+        Result.failure(e)
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+}
 //------------------------------------------------------------------------------------------ media
 
 data class MediaItem(
