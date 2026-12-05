@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -41,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.retain.retain
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -81,6 +83,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Lets the Home overview switch the main pager (e.g. open App Management). */
+val LocalOpenMainPage = staticCompositionLocalOf<(NavItem) -> Unit> { {} }
+
 @Composable
 fun MainPage(
     navigator: (NavRoute) -> Unit,
@@ -93,6 +98,7 @@ fun MainPage(
     val scope = rememberCoroutineScope()
     val pages = persistentListOf(
         NavItem.Home,
+        NavItem.AppManagement,
         NavItem.Backup,
         NavItem.Restore,
         NavItem.Scheduler,
@@ -225,14 +231,22 @@ fun MainPage(
                 }
             },
         ) { paddingValues ->
-            SlidePager(
-                modifier = Modifier
-                    .padding(paddingValues)
-                    .blockBorder()
-                    .fillMaxSize(),
-                pagerState = pagerState,
-                pageItems = pages,
-            )
+            CompositionLocalProvider(
+                LocalOpenMainPage provides { item ->
+                    scope.launch {
+                        pagerState.animateScrollToPage(pages.indexOf(item))
+                    }
+                }
+            ) {
+                SlidePager(
+                    modifier = Modifier
+                        .padding(paddingValues)
+                        .blockBorder()
+                        .fillMaxSize(),
+                    pagerState = pagerState,
+                    pageItems = pages,
+                )
+            }
         }
 
         if (openBlocklist.value) BaseDialog(onDismiss = { openBlocklist.value = false }) {

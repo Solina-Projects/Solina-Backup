@@ -43,7 +43,23 @@ class WorkHandler(
     private val notificationManager: NotificationManagerCompat
 
     init {
-        context.registerReceiver(actionReceiver, IntentFilter())
+        // Android 13+ requires an explicit exported flag; this receiver is
+        // internal only (empty filter, app-private commands), so it must
+        // NOT be exported. Guarded: a failed registration must not kill
+        // the launch (regression guard for the 2026-12-04 POCO F3 crash).
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(
+                    actionReceiver,
+                    IntentFilter(),
+                    Context.RECEIVER_NOT_EXPORTED
+                )
+            } else {
+                context.registerReceiver(actionReceiver, IntentFilter())
+            }
+        } catch (e: Throwable) {
+            Timber.e(e, "WorkHandler: registerReceiver failed")
+        }
 
         notificationManager = NotificationManagerCompat.from(context)
         createNotificationChannels()
@@ -88,7 +104,7 @@ class WorkHandler(
     }
 
     fun release(): WorkHandler? {
-        context.unregisterReceiver(actionReceiver)
+        runCatching { context.unregisterReceiver(actionReceiver) }
         return null
     }
 

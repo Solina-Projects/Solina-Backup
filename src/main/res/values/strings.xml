@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Neo Backup</string>
+    <string name="app_name" translatable="false">Solina Backup</string>
     <string name="backup">Backup</string>
     <string name="restore">Restore</string>
     <string name="backupConfirmation">Backup?</string>
@@ -395,7 +395,7 @@
     </plurals>
     <string name="sortBackupDate">Backup Date</string>
     <string name="help_changelog">Changelog</string>
-    <string name="home">Homepage</string>
+    <string name="home">Home</string>
     <string name="all_data">Check all data</string>
     <string name="all_apk">Check all APK</string>
     <string name="showDisabled">Disabled apps</string>
@@ -546,4 +546,54 @@
     <string name="settings_imported">Settings imported successfully</string>
     <string name="settings_import_failed">Failed to import settings</string>
     <string name="settings_import_nofile">No settings file selected</string>
+
+    <string name="dialog_ok">OK</string>
+    <string name="app_management">App Management</string>
+    <string name="solina_quick_backup">Quick Backup</string>
+    <string name="solina_quick_backup_confirm">Back up %1$d apps now? %2$s</string>
+    <string name="solina_quick_backup_root">APK + app data will be backed up (root).</string>
+    <string name="solina_quick_backup_noroot">Only APKs will be backed up (no root, no app data).</string>
+    <string name="solina_backup_started">Backup started</string>
+    <string name="solina_backup_now">Back up now</string>
+    <string name="solina_backup_done">Done: %1$s</string>
+    <string name="solina_backup_failed">Backup failed: %1$s</string>
+    <string name="solina_last_backup">Last backup: %1$s</string>
+    <string name="solina_never_backed_up">No backup yet</string>
+    <string name="solina_mode_root">Root</string>
+    <string name="solina_mode_nonroot">No root</string>
+    <string name="solina_root_checking">Checking root…</string>
+    <string name="solina_root_active">Root access active — app data backup is available.</string>
+    <string name="solina_root_inactive">No root — APK, messages, contacts and media only; app data needs root.</string>
+    <string name="solina_root_howto">No root access was detected on this device. App data cannot be backed up without root; APKs, messages, contacts, photos and videos still work. Root this device (Magisk / KernelSU / APatch) and reopen the app to enable app-data backup.</string>
+    <string name="solina_storage">Backup storage</string>
+    <string name="solina_storage_free">%1$s free of %2$s</string>
+    <string name="solina_storage_not_set">Backup location not set — tap to choose</string>
+    <string name="solina_storage_choose">Choose storage</string>
+    <string name="solina_storage_choose_hint">Pick the storage that will hold backups. The system folder picker opens at that storage; the folder you pick becomes the backup location.</string>
+    <string name="solina_storage_internal">Internal storage</string>
+    <string name="solina_storage_external">External / USB</string>
+    <string name="solina_backup_location_changed">Backup location changed</string>
+    <string name="solina_categories">What to back up</string>
+    <string name="solina_cat_apps">Apps and data</string>
+    <string name="solina_cat_apps_sub">%1$d apps · %2$s in backups</string>
+    <string name="solina_cat_apps_hint">Back up apps from the app list, where you can pick apps and choose APK, data or both per app.</string>
+    <string name="solina_cat_media">Photos and videos</string>
+    <string name="solina_cat_media_sub">%1$d files · %2$s</string>
+    <string name="solina_cat_messages">Messages</string>
+    <string name="solina_cat_messages_sub">%1$d SMS · %2$d MMS</string>
+    <string name="solina_messages_hint">Messages are backed up by Neo Backup itself (SMS/MMS and call logs as JSON) and can be restored from the Restore page.</string>
+    <string name="solina_cat_contacts">Contacts</string>
+    <string name="solina_cat_contacts_sub">%1$d contacts</string>
+    <string name="solina_contacts_hint">Contacts are exported as one vCard (.vcf) file into the backup folder, so they can be imported on any phone.</string>
+    <string name="solina_cat_system">System</string>
+    <string name="solina_cat_system_sub">%1$d items</string>
+    <string name="solina_sms">SMS and MMS</string>
+    <string name="solina_call_logs">Call logs</string>
+    <string name="solina_settings_snapshot">Settings snapshot</string>
+    <string name="solina_snapshot_hint">Readable settings saved as JSON, no root needed.</string>
+    <string name="solina_no_system_specials">No system items found yet — open the app once with a backup location set.</string>
+    <string name="solina_needs_root">Needs root</string>
+    <string name="solina_unknown">Unknown</string>
+    <string name="solina_no_permission">Permission missing</string>
+    <string name="solina_open_apps">Open app list</string>
 </resources>

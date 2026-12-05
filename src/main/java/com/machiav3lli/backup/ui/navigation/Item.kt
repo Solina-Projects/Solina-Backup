@@ -15,9 +15,11 @@ import com.machiav3lli.backup.ui.compose.icons.phosphor.Key
 import com.machiav3lli.backup.ui.compose.icons.phosphor.SlidersHorizontal
 import com.machiav3lli.backup.ui.compose.icons.phosphor.UserGear
 import com.machiav3lli.backup.ui.compose.icons.phosphor.Wrench
+import com.machiav3lli.backup.ui.compose.icons.phosphor.List
 import com.machiav3lli.backup.ui.pages.AdvancedPrefsPage
 import com.machiav3lli.backup.ui.pages.BatchPage
 import com.machiav3lli.backup.ui.pages.HomePage
+import com.machiav3lli.backup.ui.pages.OverviewPage
 import com.machiav3lli.backup.ui.pages.SchedulerPage
 import com.machiav3lli.backup.ui.pages.ServicePrefsPage
 import com.machiav3lli.backup.ui.pages.ToolsPrefsPage
@@ -35,6 +37,13 @@ sealed class NavItem(
 ) {
     data object Home :
         NavItem(R.string.home, Phosphor.House, "home", {
+            OverviewPage()
+        })
+
+    // The old Home page (Neo's app list) is now "App Management"; Home is
+    // the new overview and links here both ways.
+    data object AppManagement :
+        NavItem(R.string.app_management, Phosphor.List, "app_management", {
             HomePage()
         })
 

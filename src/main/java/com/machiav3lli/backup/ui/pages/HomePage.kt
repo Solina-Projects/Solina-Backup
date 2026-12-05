@@ -192,7 +192,7 @@ fun HomePage(
                                     positive = true,
                                     fullWidth = true,
                                 ) {
-                                    mActivity.navigateSortFilterSheet(NavItem.Home)
+                                    mActivity.navigateSortFilterSheet(NavItem.AppManagement)
                                 }
                             }
                             HorizontalDivider(

@@ -1,0 +1,637 @@
+/*
+ * Neo Backup: open-source apps backup and restore app.
+ * Copyright (C) 2020  Antonios Hazim
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as
+ * published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+package com.machiav3lli.backup.ui.pages
+
+import android.content.ContentUris
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.StatFs
+import android.os.storage.StorageManager
+import android.provider.CallLog
+import android.provider.ContactsContract
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.provider.Settings
+import android.provider.Telephony
+import android.text.format.Formatter
+import com.machiav3lli.backup.NeoApp
+import com.machiav3lli.backup.data.entity.Package
+import com.machiav3lli.backup.data.entity.StorageFile
+import com.machiav3lli.backup.utils.backupDirConfigured
+import com.machiav3lli.backup.utils.extensions.Android
+import java.io.File
+import java.text.SimpleDateFormat
+import java.time.ZoneId
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Real engines behind the new Home overview (Solina Backup).
+ *
+ * Every number shown on Home comes from a real query (MediaStore, SMS /
+ * call-log / contacts providers, Neo's own package + backup database) and
+ * every backup button runs a real engine: Neo's batch backup for apps and
+ * special packages, a vCard export for contacts, a MediaStore file copy
+ * for photos/videos, and a settings snapshot for the system. Nothing here
+ * is mocked: a query that fails (e.g. a missing runtime permission)
+ * returns null and the UI says so instead of inventing a number.
+ */
+
+/** One special (virtual) package that Neo can back up, e.g. Wi-Fi or wallpaper. */
+data class SpecialStat(
+    val packageName: String,
+    val label: String,
+    val backupBytes: Long?,
+    /** true when the engine reads files under /data and therefore needs root */
+    val needsRoot: Boolean,
+)
+
+data class CategoryStats(
+    val appsCount: Int,
+    val appsWithBackup: Int,
+    val backupsTotalBytes: Long,
+    val apkTotalBytes: Long,
+    val lastBackupMillis: Long?,
+    val smsCount: Int?,
+    val smsBytes: Long?,
+    val mmsCount: Int?,
+    val callLogCount: Int?,
+    val contactsCount: Int?,
+    val mediaCount: Int?,
+    val mediaBytes: Long?,
+    val systemSpecials: List<SpecialStat>,
+)
+
+data class ExportResult(val count: Int, val bytes: Long, val fileName: String)
+
+fun formatBytes(context: Context, bytes: Long): String =
+    Formatter.formatFileSize(context, bytes)
+
+/** Jalali (Persian) date when the device locale is Persian, Gregorian otherwise. */
+fun formatBackupDate(epochMillis: Long): String {
+    return if (Locale.getDefault().language == "fa") {
+        try {
+            val cal = android.icu.util.PersianCalendar()
+            cal.timeInMillis = epochMillis
+            val fmt = android.icu.text.SimpleDateFormat(
+                "yyyy/MM/dd HH:mm",
+                Locale("fa")
+            )
+            fmt.calendar = cal
+            fmt.format(Date(epochMillis))
+        } catch (_: Throwable) {
+            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                .format(Date(epochMillis))
+        }
+    } else {
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+            .format(Date(epochMillis))
+    }
+}
+
+fun timestampFileSuffix(): String =
+    SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+
+//------------------------------------------------------------------------------------------ stats
+
+private fun countQuery(
+    context: Context,
+    uri: Uri,
+    projection: Array<String>? = null,
+    selection: String? = null,
+    selectionArgs: Array<String>? = null,
+): Int? {
+    return try {
+        context.contentResolver.query(uri, projection, selection, selectionArgs, null)
+            ?.use { it.count }
+    } catch (_: SecurityException) {
+        null
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+/** Real SMS/MMS + call-log numbers. Null when the runtime permission is missing. */
+fun queryMessageStats(context: Context): Triple<Int?, Long?, Int?> {
+    val smsCount = countQuery(context, Telephony.Sms.CONTENT_URI, arrayOf("_id"))
+    var smsBytes: Long? = null
+    if (smsCount != null) {
+        smsBytes = try {
+            var total = 0L
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf("body"),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    total += (cursor.getString(0)?.length ?: 0).toLong()
+                }
+            }
+            total
+        } catch (_: SecurityException) {
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+    val mmsCount = countQuery(context, Telephony.Mms.CONTENT_URI, arrayOf("_id"))
+    return Triple(smsCount, smsBytes, mmsCount)
+}
+
+fun queryCallLogCount(context: Context): Int? =
+    countQuery(context, CallLog.Calls.CONTENT_URI, arrayOf("_id"))
+
+fun queryContactsCount(context: Context): Int? =
+    countQuery(
+        context,
+        ContactsContract.Contacts.CONTENT_URI,
+        arrayOf(ContactsContract.Contacts._ID)
+    )
+
+/** Real photo/video totals from MediaStore (DCIM / Pictures / Movies only). */
+fun queryMediaStats(context: Context): Pair<Int?, Long?> {
+    return try {
+        var count = 0
+        var bytes = 0L
+        val cr = context.contentResolver
+        val imageSelection: String?
+        val videoSelection: String?
+        if (Android.minSDK(Build.VERSION_CODES.Q)) {
+            imageSelection =
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            videoSelection =
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            val imageArgs = arrayOf("DCIM/%", "Pictures/%")
+            val videoArgs = arrayOf("DCIM/%", "Movies/%")
+            cr.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns.SIZE),
+                imageSelection, imageArgs, null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    count++
+                    bytes += cursor.getLong(0)
+                }
+            }
+            cr.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns.SIZE),
+                videoSelection, videoArgs, null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    count++
+                    bytes += cursor.getLong(0)
+                }
+            }
+        } else {
+            // API < 29 has no RELATIVE_PATH; filter on the file path instead.
+            val selection =
+                "${MediaStore.MediaColumns.DATA} LIKE ? OR ${MediaStore.MediaColumns.DATA} LIKE ? OR ${MediaStore.MediaColumns.DATA} LIKE ?"
+            val args = arrayOf("%/DCIM/%", "%/Pictures/%", "%/Movies/%")
+            cr.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns.SIZE),
+                selection, args, null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    count++
+                    bytes += cursor.getLong(0)
+                }
+            }
+            cr.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns.SIZE),
+                selection, args, null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    count++
+                    bytes += cursor.getLong(0)
+                }
+            }
+        }
+        Pair(count, bytes)
+    } catch (_: SecurityException) {
+        Pair(null, null)
+    } catch (_: Throwable) {
+        Pair(null, null)
+    }
+}
+
+fun computeCategoryStats(context: Context, packages: List<Package>): CategoryStats {
+    val apps = packages.filter { !it.isSpecial }
+    val backupsTotal = packages.sumOf { it.latestBackup?.size ?: 0L }
+    val apkTotal = apps.sumOf { pkg ->
+        runCatching {
+            var size = 0L
+            pkg.packageInfo.sourceDir?.let { size += File(it).length() }
+            pkg.packageInfo.splitSourceDirs.forEach { size += File(it).length() }
+            size
+        }.getOrDefault(0L)
+    }
+    val lastBackup = packages
+        .flatMap { it.backupList }
+        .maxOfOrNull { it.backupDate }
+        ?.atZone(ZoneId.systemDefault())
+        ?.toInstant()
+        ?.toEpochMilli()
+    val (smsCount, smsBytes, mmsCount) = queryMessageStats(context)
+    val (mediaCount, mediaBytes) = queryMediaStats(context)
+    val specials = packages
+        .filter { it.isSpecial }
+        .filter { it.packageName != "special.smsmms.json" && it.packageName != "special.calllogs.json" }
+        .map {
+            SpecialStat(
+                packageName = it.packageName,
+                label = it.packageInfo.packageLabel,
+                backupBytes = it.latestBackup?.size,
+                // every remaining special reads files under /data
+                needsRoot = true
+            )
+        }
+    return CategoryStats(
+        appsCount = apps.size,
+        appsWithBackup = packages.count { it.latestBackup != null },
+        backupsTotalBytes = backupsTotal,
+        apkTotalBytes = apkTotal,
+        lastBackupMillis = lastBackup,
+        smsCount = smsCount,
+        smsBytes = smsBytes,
+        mmsCount = mmsCount,
+        callLogCount = queryCallLogCount(context),
+        contactsCount = queryContactsCount(context),
+        mediaCount = mediaCount,
+        mediaBytes = mediaBytes,
+        systemSpecials = specials
+    )
+}
+
+//------------------------------------------------------------------------------------------ storage
+
+data class BackupVolume(
+    val label: String,
+    val path: String,
+    val uuid: String?,
+    val isRemovable: Boolean,
+    val totalBytes: Long,
+    val freeBytes: Long,
+) {
+    val usedBytes: Long get() = (totalBytes - freeBytes).coerceAtLeast(0L)
+    val usedFraction: Float get() = if (totalBytes > 0) usedBytes.toFloat() / totalBytes else 0f
+}
+
+private fun statFsVolume(context: Context, dir: File): BackupVolume? {
+    return try {
+        val stat = StatFs(dir.path)
+        val total = stat.blockCountLong * stat.blockSizeLong
+        val free = stat.availableBlocksLong * stat.blockSizeLong
+        val sm = context.getSystemService(StorageManager::class.java)
+        val volume = if (Android.minSDK(Build.VERSION_CODES.N)) {
+            runCatching { sm?.getStorageVolume(dir) }.getOrNull()
+        } else null
+        val uuid = volume?.uuid
+            ?: dir.path.split("/").getOrNull(2)?.takeIf { it.contains("-") }
+        val label = runCatching { volume?.getDescription(context) }.getOrNull()
+            ?: if (uuid == null) "Internal storage" else "External storage"
+        BackupVolume(
+            label = label,
+            path = dir.path,
+            uuid = uuid,
+            isRemovable = volume?.isRemovable ?: (uuid != null),
+            totalBytes = total,
+            freeBytes = free
+        )
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+/** Every storage volume that can hold backups (internal + SD/USB when present). */
+fun listBackupVolumes(context: Context): List<BackupVolume> =
+    context.getExternalFilesDirs(null)
+        .filterNotNull()
+        .mapNotNull { statFsVolume(context, it) }
+        .distinctBy { it.uuid ?: it.path }
+
+/** The volume that currently holds the backup directory (internal if none is set yet). */
+fun currentBackupVolume(context: Context): BackupVolume? {
+    val volumes = listBackupVolumes(context)
+    if (volumes.isEmpty()) return null
+    val configured = runCatching { backupDirConfigured }.getOrNull()
+        ?: return volumes.firstOrNull { !it.isRemovable } ?: volumes.first()
+    return try {
+        val uri = Uri.parse(configured)
+        if (uri.scheme == "file") {
+            uri.path?.let { statFsVolume(context, File(it)) } ?: volumes.first()
+        } else {
+            val treeId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+            val uuid = treeId?.substringBefore(":")?.takeIf { it != "primary" }
+            if (uuid == null) volumes.firstOrNull { !it.isRemovable } ?: volumes.first()
+            else volumes.firstOrNull { it.uuid == uuid } ?: volumes.first()
+        }
+    } catch (_: Throwable) {
+        volumes.first()
+    }
+}
+
+fun isBackupDirConfigured(): Boolean =
+    runCatching { backupDirConfigured }.getOrNull() != null
+
+/** Tree document id ("primary:" / "<uuid>:") used as the folder picker's start location. */
+fun treeDocumentIdForVolume(volume: BackupVolume): String =
+    "${volume.uuid ?: "primary"}:"
+
+fun backupRootOrNull(): StorageFile? =
+    runCatching { NeoApp.backupRoot }.getOrNull()
+
+//------------------------------------------------------------------------------------------ contacts
+
+private fun vcardEscape(value: String): String =
+    value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
+        .replace("\n", "\\n").replace("\r", "")
+
+/**
+ * Real contacts backup: reads every contact (name + phones + emails) and
+ * writes one vCard file into the backup directory ("solina" folder).
+ * Returns the number of contacts and the file size.
+ */
+fun exportContactsVCard(context: Context): Result<ExportResult> {
+    val root = backupRootOrNull()
+        ?: return Result.failure(IllegalStateException("backup location not configured"))
+    return try {
+        val cr = context.contentResolver
+        val cards = StringBuilder()
+        var count = 0
+        cr.query(
+            ContactsContract.Contacts.CONTENT_URI,
+            arrayOf(
+                ContactsContract.Contacts._ID,
+                ContactsContract.Contacts.DISPLAY_NAME
+            ),
+            null, null, null
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(ContactsContract.Contacts._ID)
+            val nameIdx = cursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(idIdx) ?: continue
+                val name = cursor.getString(nameIdx) ?: ""
+                cards.append("BEGIN:VCARD\r\nVERSION:3.0\r\n")
+                cards.append("FN:${vcardEscape(name)}\r\n")
+                cr.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(
+                        ContactsContract.CommonDataKinds.Phone.NUMBER,
+                        ContactsContract.CommonDataKinds.Phone.TYPE
+                    ),
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                    arrayOf(id), null
+                )?.use { phones ->
+                    while (phones.moveToNext()) {
+                        val number = phones.getString(0) ?: continue
+                        val type = when (phones.getInt(1)) {
+                            ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE -> "CELL"
+                            ContactsContract.CommonDataKinds.Phone.TYPE_HOME -> "HOME"
+                            ContactsContract.CommonDataKinds.Phone.TYPE_WORK -> "WORK"
+                            else -> "VOICE"
+                        }
+                        cards.append("TEL;TYPE=$type:${vcardEscape(number)}\r\n")
+                    }
+                }
+                cr.query(
+                    ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS),
+                    "${ContactsContract.CommonDataKinds.Email.CONTACT_ID} = ?",
+                    arrayOf(id), null
+                )?.use { emails ->
+                    while (emails.moveToNext()) {
+                        val address = emails.getString(0) ?: continue
+                        cards.append("EMAIL:${vcardEscape(address)}\r\n")
+                    }
+                }
+                cards.append("END:VCARD\r\n")
+                count++
+            }
+        }
+        val fileName = "contacts-${timestampFileSuffix()}.vcf"
+        val dir = root.ensureDirectory("solina")
+        val ok = dir.createFile(fileName, "text/vcard").writeText(cards.toString())
+        if (!ok) return Result.failure(IllegalStateException("could not write $fileName"))
+        Result.success(ExportResult(count, cards.toString().toByteArray().size.toLong(), fileName))
+    } catch (e: SecurityException) {
+        Result.failure(e)
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+}
+
+//------------------------------------------------------------------------------------------ media
+
+data class MediaItem(
+    val contentUri: Uri,
+    val displayName: String,
+    val mimeType: String?,
+    val size: Long,
+)
+
+/** Lists the same DCIM / Pictures / Movies files the stats count. */
+fun listMediaItems(context: Context): List<MediaItem> {
+    val items = mutableListOf<MediaItem>()
+    try {
+        val cr = context.contentResolver
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.SIZE
+        )
+        val imageSelection: String?
+        val videoSelection: String?
+        val imageArgs: Array<String>?
+        val videoArgs: Array<String>?
+        if (Android.minSDK(Build.VERSION_CODES.Q)) {
+            imageSelection =
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            videoSelection =
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            imageArgs = arrayOf("DCIM/%", "Pictures/%")
+            videoArgs = arrayOf("DCIM/%", "Movies/%")
+        } else {
+            imageSelection =
+                "${MediaStore.MediaColumns.DATA} LIKE ? OR ${MediaStore.MediaColumns.DATA} LIKE ? OR ${MediaStore.MediaColumns.DATA} LIKE ?"
+            videoSelection = imageSelection
+            imageArgs = arrayOf("%/DCIM/%", "%/Pictures/%", "%/Movies/%")
+            videoArgs = imageArgs
+        }
+        cr.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            projection, imageSelection, imageArgs, null
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                items.add(
+                    MediaItem(
+                        contentUri = ContentUris.withAppendedId(
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            cursor.getLong(0)
+                        ),
+                        displayName = cursor.getString(1) ?: "image-${cursor.getLong(0)}.jpg",
+                        mimeType = cursor.getString(2),
+                        size = cursor.getLong(3)
+                    )
+                )
+            }
+        }
+        cr.query(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            projection, videoSelection, videoArgs, null
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                items.add(
+                    MediaItem(
+                        contentUri = ContentUris.withAppendedId(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            cursor.getLong(0)
+                        ),
+                        displayName = cursor.getString(1) ?: "video-${cursor.getLong(0)}.mp4",
+                        mimeType = cursor.getString(2),
+                        size = cursor.getLong(3)
+                    )
+                )
+            }
+        }
+    } catch (_: SecurityException) {
+        return emptyList()
+    } catch (_: Throwable) {
+        return emptyList()
+    }
+    return items
+}
+
+/**
+ * Real photo/video backup: copies every listed media file into the backup
+ * directory ("solina-media" folder). Reports progress as (copied, total).
+ */
+fun copyMediaToBackup(
+    context: Context,
+    onProgress: (copied: Int, total: Int) -> Unit,
+): Result<ExportResult> {
+    val root = backupRootOrNull()
+        ?: return Result.failure(IllegalStateException("backup location not configured"))
+    return try {
+        val items = listMediaItems(context)
+        val dir = root.ensureDirectory("solina-media")
+        var copied = 0
+        var bytes = 0L
+        var failed = 0
+        items.forEachIndexed { index, item ->
+            try {
+                var name = item.displayName
+                var n = 1
+                while (dir.findFile(name) != null) {
+                    val dot = item.displayName.lastIndexOf('.')
+                    name = if (dot > 0) {
+                        "${item.displayName.substring(0, dot)} ($n)${item.displayName.substring(dot)}"
+                    } else {
+                        "${item.displayName} ($n)"
+                    }
+                    n++
+                }
+                val target = dir.createFile(name, item.mimeType ?: "application/octet-stream")
+                val written = context.contentResolver.openInputStream(item.contentUri)
+                    ?.use { input ->
+                        target.outputStream()?.use { output ->
+                            input.copyTo(output)
+                        } ?: throw IllegalStateException("cannot open ${target.path}")
+                    } ?: throw IllegalStateException("cannot read ${item.contentUri}")
+                bytes += written
+                copied++
+            } catch (_: Throwable) {
+                failed++
+            }
+            onProgress(index + 1, items.size)
+        }
+        if (copied == 0 && failed > 0)
+            Result.failure(IllegalStateException("$failed files failed to copy"))
+        else
+            Result.success(ExportResult(copied, bytes, "solina-media"))
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+}
+
+//------------------------------------------------------------------------------------------ system
+
+/**
+ * Real system backup that needs no root: a JSON snapshot of readable system
+ * settings + device info, written into the backup directory ("solina" folder).
+ * Root-only system data (Wi-Fi passwords, wallpaper, accounts, bluetooth)
+ * is backed up by Neo's own special packages instead (see System category).
+ */
+fun writeSystemSnapshot(context: Context): Result<ExportResult> {
+    val root = backupRootOrNull()
+        ?: return Result.failure(IllegalStateException("backup location not configured"))
+    return try {
+        val cr = context.contentResolver
+        fun sys(key: String): String? =
+            runCatching { Settings.System.getString(cr, key) }.getOrNull()
+        fun secure(key: String): String? =
+            runCatching { Settings.Secure.getString(cr, key) }.getOrNull()
+        fun global(key: String): String? =
+            runCatching { Settings.Global.getString(cr, key) }.getOrNull()
+        fun esc(value: String?): String =
+            (value ?: "").replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n")
+        val json = StringBuilder()
+        json.append("{\n")
+        json.append("  \"app\": \"Solina Backup\",\n")
+        json.append("  \"date\": \"${timestampFileSuffix()}\",\n")
+        json.append("  \"device\": {\"manufacturer\": \"${esc(Build.MANUFACTURER)}\", \"model\": \"${esc(Build.MODEL)}\", \"device\": \"${esc(Build.DEVICE)}\", \"sdk\": ${Build.VERSION.SDK_INT}},\n")
+        val systemKeys = listOf(
+            "screen_brightness", "screen_brightness_mode", "screen_off_timeout",
+            "accelerometer_rotation", "font_scale", "ringtone", "notification_sound",
+            "alarm_alert", "vibrate_on", "haptic_feedback_enabled", "time_12_24"
+        )
+        val secureKeys = listOf(
+            "default_input_method", "enabled_input_methods", "location_providers_allowed",
+            "bluetooth_on", "wifi_on", "data_roaming"
+        )
+        val globalKeys = listOf(
+            "airplane_mode_on", "auto_time", "auto_time_zone", "stay_on_while_plugged_in",
+            "wifi_on", "bluetooth_on", "mobile_data", "device_name"
+        )
+        fun section(name: String, keys: List<String>, read: (String) -> String?) {
+            json.append("  \"$name\": {")
+            json.append(keys.joinToString(", ") { "\"$it\": \"${esc(read(it))}\"" })
+            json.append("},\n")
+        }
+        section("system", systemKeys, ::sys)
+        section("secure", secureKeys, ::secure)
+        section("global", globalKeys, ::global)
+        json.append("  \"note\": \"Readable-without-root settings snapshot. Root-only system data (Wi-Fi passwords, wallpaper, accounts, bluetooth) is backed up by Neo special packages.\"\n")
+        json.append("}\n")
+        val text = json.toString()
+        val fileName = "system-snapshot-${timestampFileSuffix()}.json"
+        val dir = root.ensureDirectory("solina")
+        val ok = dir.createFile(fileName, "application/json").writeText(text)
+        if (!ok) return Result.failure(IllegalStateException("could not write $fileName"))
+        Result.success(ExportResult(1, text.toByteArray().size.toLong(), fileName))
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+}

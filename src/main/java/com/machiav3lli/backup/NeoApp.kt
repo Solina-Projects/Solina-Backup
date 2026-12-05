@@ -184,15 +184,30 @@ class NeoApp : Application(), KoinStartup {
         Plugin.ensureScanned()  // before ShellHandler, because plugins are used there
         initShellHandler()
 
-        val result = registerReceiver(
-            PackageUnInstalledReceiver(),
-            IntentFilter().apply {
-                addAction(Intent.ACTION_PACKAGE_ADDED)
-                addAction(Intent.ACTION_PACKAGE_REMOVED)
-                addAction(Intent.ACTION_PACKAGE_REPLACED)
-                addDataScheme("package")
+        // Android 14+ (targetSdk 36) requires an explicit exported flag for
+        // runtime receivers; system broadcasts (package added/removed) must
+        // be exported to be received at all. The 3-arg overload only
+        // exists on API 33+, so older releases use the 2-arg call.
+        val receiverFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        val result = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(
+                    PackageUnInstalledReceiver(),
+                    receiverFilter,
+                    Context.RECEIVER_EXPORTED
+                )
+            } else {
+                registerReceiver(PackageUnInstalledReceiver(), receiverFilter)
             }
-        )
+        } catch (e: Throwable) {
+            Timber.e(e, "registerReceiver: PackageUnInstalledReceiver failed")
+            null
+        }
         Timber.d("registerReceiver: PackageUnInstalledReceiver = $result")
 
         if (pref_cancelOnStart.value)
