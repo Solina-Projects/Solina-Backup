@@ -68,21 +68,48 @@ private const val DEFAULT_SECRET_KEY_FACTORY_ALGORITHM = "PBKDF2withHmacSHA256"
 const val CIPHER_ALGORITHM = "AES/GCM/NoPadding"
 val DEFAULT_IV = ByteArray(Cipher.getInstance(CIPHER_ALGORITHM).blockSize) { 0 }
 private const val DEFAULT_IV_BLOCK_SIZE = 32 // 256 bit
-private const val ITERATION_COUNT = 2020
+// Legacy iteration count kept ONLY for decrypting backups created by
+// Neo Backup / older Solina builds. Never used for new encryptions.
+private const val LEGACY_ITERATION_COUNT = 2020
+
+// Hardened iteration count (OWASP 2025 recommends 600k for PBKDF2-HmacSHA256;
+// 310k is the mobile-friendly middle ground). Raise together with KEY_LENGTH
+// when hardware allows.
+private const val ITERATION_COUNT = 310_000
 private const val KEY_LENGTH = 256
 
 @Throws(NoSuchAlgorithmException::class, InvalidKeySpecException::class)
 fun generateKeyFromPassword(
     password: String,
     salt: ByteArray?,
+    iterations: Int = ITERATION_COUNT,
     keyFactoryAlgorithm: String? = DEFAULT_SECRET_KEY_FACTORY_ALGORITHM,
     cipherAlgorithm: String = CIPHER_ALGORITHM
 ): SecretKey {
     val factory = SecretKeyFactory.getInstance(keyFactoryAlgorithm)
-    val spec: KeySpec = PBEKeySpec(password.toCharArray(), salt, ITERATION_COUNT, KEY_LENGTH)
+    val spec: KeySpec = PBEKeySpec(password.toCharArray(), salt, iterations, KEY_LENGTH)
     val keyBytes = factory.generateSecret(spec).encoded
     return SecretKeySpec(keyBytes, cipherAlgorithm.split(File.separator).toTypedArray()[0])
 }
+
+/**
+ * Key for decrypting legacy (Neo Backup compatible) backups created with the
+ * old 2020-iteration PBKDF2 parameters. Never use for new encryptions.
+ */
+fun generateLegacyKeyFromPassword(
+    password: String,
+    salt: ByteArray?,
+    keyFactoryAlgorithm: String? = DEFAULT_SECRET_KEY_FACTORY_ALGORITHM,
+    cipherAlgorithm: String = CIPHER_ALGORITHM
+): SecretKey = generateKeyFromPassword(
+    password, salt, LEGACY_ITERATION_COUNT, keyFactoryAlgorithm, cipherAlgorithm
+)
+
+/**
+ * Thrown when a stream does not decrypt with the current KDF parameters and
+ * the caller should retry with [generateLegacyKeyFromPassword].
+ */
+class LegacyCryptoKeyMismatch : Exception("not decryptable with current KDF parameters")
 
 class CryptoSetupException(cause: Throwable? = null) : Exception(ENCRYPTION_SETUP_FAILED, cause)
 
