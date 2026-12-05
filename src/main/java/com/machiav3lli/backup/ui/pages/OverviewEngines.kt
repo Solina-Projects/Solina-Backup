@@ -87,14 +87,18 @@ fun formatBytes(context: Context, bytes: Long): String =
 fun formatBackupDate(epochMillis: Long): String {
     return if (Locale.getDefault().language == "fa") {
         try {
-            val cal = android.icu.util.PersianCalendar()
-            cal.timeInMillis = epochMillis
-            val fmt = android.icu.text.SimpleDateFormat(
-                "yyyy/MM/dd HH:mm",
-                Locale("fa")
+            // Ask ICU for a Persian-calendar instance via locale, rather
+            // than referencing the PersianCalendar class directly.
+            val cal = android.icu.util.Calendar.getInstance(
+                android.icu.util.ULocale("fa_IR@calendar=persian")
             )
-            fmt.calendar = cal
-            fmt.format(Date(epochMillis))
+            cal.timeInMillis = epochMillis
+            val year = cal.get(android.icu.util.Calendar.YEAR)
+            val month = cal.get(android.icu.util.Calendar.MONTH) + 1
+            val day = cal.get(android.icu.util.Calendar.DATE)
+            val time = SimpleDateFormat("HH:mm", Locale("fa"))
+                .format(Date(epochMillis))
+            "%04d/%02d/%02d %s".format(year, month, day, time)
         } catch (_: Throwable) {
             SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
                 .format(Date(epochMillis))
