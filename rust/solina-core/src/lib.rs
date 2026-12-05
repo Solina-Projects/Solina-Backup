@@ -12,7 +12,7 @@
 // missing or unloadable native library can never break a backup.
 
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use aes_gcm::aead::{Aead, KeyInit};
@@ -74,37 +74,115 @@ fn key_from_hex(key_hex: &str) -> Result<[u8; 32], String> {
         .map_err(|_| "key must be 32 bytes (64 hex chars)".to_string())
 }
 
-/// AES-256-GCM encrypt a whole file. Output layout: nonce || ciphertext+tag.
+/// Magic prefix of chunked AES-GCM files, followed per chunk by
+/// "nonce (12) || len u32 BE (4) || ciphertext+tag (len bytes)".
+/// Nonces are base_nonce XOR counter_be64, so one key never repeats a nonce.
+pub const CHUNK_MAGIC: &[u8; 5] = b"SLIN1";
+/// Max plaintext bytes per chunk (1 MiB). Only the last chunk may be smaller.
+pub const CHUNK_SIZE: usize = 1024 * 1024;
+
+fn chunk_nonce(base: &[u8; NONCE_LEN], counter: u64) -> [u8; NONCE_LEN] {
+    let ctr = counter.to_be_bytes();
+    let mut out = [0u8; NONCE_LEN];
+    out[..4].copy_from_slice(&base[..4]);
+    for (i, b) in ctr.iter().enumerate() {
+        out[4 + i] = base[4 + i] ^ b;
+    }
+    out
+}
+
+/// AES-256-GCM file encryption, streaming: never holds the whole plaintext in
+/// memory (fixes OOM on multi-GB videos). Chunks of <= 1 MiB, each with its
+/// own nonce and tag, prefixed by CHUNK_MAGIC.
 pub fn aes_encrypt_file(input: &Path, output: &Path, key_hex: &str) -> Result<(), String> {
     let key = key_from_hex(key_hex)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
-    let mut nonce_bytes = [0u8; NONCE_LEN];
-    getrandom::getrandom(&mut nonce_bytes).map_err(|e| e.to_string())?;
-    let nonce = Nonce::from_slice(&nonce_bytes);
-    let plaintext = std::fs::read(input).map_err(|e| e.to_string())?;
-    let ciphertext = cipher
-        .encrypt(nonce, plaintext.as_ref())
-        .map_err(|e| e.to_string())?;
-    let mut out = File::create(output).map_err(|e| e.to_string())?;
-    out.write_all(&nonce_bytes).map_err(|e| e.to_string())?;
-    out.write_all(&ciphertext).map_err(|e| e.to_string())?;
+
+    let mut reader = BufReader::new(File::open(input).map_err(|e| e.to_string())?);
+    let mut writer = BufWriter::new(File::create(output).map_err(|e| e.to_string())?);
+    writer.write_all(CHUNK_MAGIC).map_err(|e| e.to_string())?;
+
+    let mut base_nonce = [0u8; NONCE_LEN];
+    getrandom::getrandom(&mut base_nonce).map_err(|e| e.to_string())?;
+
+    let mut counter: u64 = 0;
+    let mut buf = vec![0u8; CHUNK_SIZE];
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        let nonce_bytes = chunk_nonce(&base_nonce, counter);
+        let ct = cipher
+            .encrypt(Nonce::from_slice(&nonce_bytes), &buf[..n])
+            .map_err(|e| e.to_string())?;
+        writer.write_all(&nonce_bytes).map_err(|e| e.to_string())?;
+        writer.write_all(&(ct.len() as u32).to_be_bytes()).map_err(|e| e.to_string())?;
+        writer.write_all(&ct).map_err(|e| e.to_string())?;
+        counter = counter.wrapping_add(1);
+    }
+    writer.flush().map_err(|e| e.to_string())?;
     Ok(())
 }
 
-/// AES-256-GCM decrypt a file written by [`aes_encrypt_file`].
+/// AES-256-GCM decrypt a file written by aes_encrypt_file (chunked format,
+/// also accepts the legacy single-shot "nonce || ciphertext+tag" format).
 pub fn aes_decrypt_file(input: &Path, output: &Path, key_hex: &str) -> Result<(), String> {
     let key = key_from_hex(key_hex)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
-    let data = std::fs::read(input).map_err(|e| e.to_string())?;
-    if data.len() < NONCE_LEN + 16 {
-        return Err("file too short to hold nonce + tag".to_string());
+
+    let mut reader = BufReader::new(File::open(input).map_err(|e| e.to_string())?);
+    let mut writer = BufWriter::new(File::create(output).map_err(|e| e.to_string())?);
+
+    let mut head = [0u8; 5];
+    let mut head_len = 0usize;
+    while head_len < 5 {
+        let n = reader.read(&mut head[head_len..]).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        head_len += n;
     }
-    let (nonce_bytes, ciphertext) = data.split_at(NONCE_LEN);
-    let nonce = Nonce::from_slice(nonce_bytes);
-    let plaintext = cipher
-        .decrypt(nonce, ciphertext)
-        .map_err(|_| "decrypt failed (wrong key or corrupt file)".to_string())?;
-    std::fs::write(output, plaintext).map_err(|e| e.to_string())?;
+
+    let is_chunked = head_len >= 5 && &head[..5] == CHUNK_MAGIC;
+    if !is_chunked {
+        // Legacy single-shot: nonce(12) || ciphertext+tag (rest of the file).
+        let mut data = head[..head_len].to_vec();
+        reader.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        if data.len() < NONCE_LEN + 16 {
+            return Err("file too short to hold nonce + tag".to_string());
+        }
+        let (nonce_bytes, ciphertext) = data.split_at(NONCE_LEN);
+        let plaintext = cipher
+            .decrypt(Nonce::from_slice(nonce_bytes), ciphertext)
+            .map_err(|_| "decrypt failed (wrong key or corrupt file)".to_string())?;
+        writer.write_all(&plaintext).map_err(|e| e.to_string())?;
+        writer.flush().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    // Chunked stream.
+    loop {
+        let mut header = [0u8; NONCE_LEN + 4];
+        match reader.read_exact(&mut header) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e.to_string()),
+        }
+        let (nonce_bytes, len_bytes) = header.split_at(NONCE_LEN);
+        let len = u32::from_be_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]])
+            as usize;
+        if len > CHUNK_SIZE + 16 {
+            return Err("chunk length out of range".to_string());
+        }
+        let mut ct = vec![0u8; len];
+        reader.read_exact(&mut ct).map_err(|e| e.to_string())?;
+        let plaintext = cipher
+            .decrypt(Nonce::from_slice(nonce_bytes), ct.as_ref())
+            .map_err(|_| "decrypt failed (wrong key or corrupt file)".to_string())?;
+        writer.write_all(&plaintext).map_err(|e| e.to_string())?;
+    }
+    writer.flush().map_err(|e| e.to_string())?;
     Ok(())
 }
 
