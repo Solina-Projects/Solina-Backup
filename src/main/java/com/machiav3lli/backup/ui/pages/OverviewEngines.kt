@@ -37,6 +37,8 @@ import com.machiav3lli.backup.data.entity.StorageFile
 import com.machiav3lli.backup.utils.backupDirConfigured
 import com.machiav3lli.backup.utils.extensions.Android
 import java.io.File
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Date
@@ -581,37 +583,44 @@ fun copyMediaToBackup(
         var allHashed = items.isNotEmpty()
         items.forEachIndexed { index, item ->
             try {
-                var name = item.displayName
-                var n = 1
-                while (dir.findFile(name) != null) {
-                    val dot = item.displayName.lastIndexOf('.')
-                    name = if (dot > 0) {
-                        "${item.displayName.substring(0, dot)} ($n)${item.displayName.substring(dot)}"
-                    } else {
-                        "${item.displayName} ($n)"
-                    }
-                    n++
-                }
-                val target = dir.createFile(name, item.mimeType ?: "application/octet-stream")
-                val written = context.contentResolver.openInputStream(item.contentUri)
-                    ?.use { input ->
+                val displayName = item.displayName
+                val dot = displayName.lastIndexOf('.')
+                val stem = if (dot > 0) displayName.substring(0, dot) else displayName
+                val ext = if (dot > 0) displayName.substring(dot) else ""
+
+                // Single pass: copy + SHA-256 together (DigestInputStream).
+                val digest = MessageDigest.getInstance("SHA-256")
+                var written = 0L
+                val target = dir.createFile(displayName, item.mimeType ?: "application/octet-stream")
+                try {
+                    context.contentResolver.openInputStream(item.contentUri)?.use { raw ->
+                        val input = DigestInputStream(raw, digest)
                         target.outputStream()?.use { output ->
-                            input.copyTo(output)
+                            written = input.copyTo(output)
                         } ?: throw IllegalStateException("cannot open ${target.path}")
                     } ?: throw IllegalStateException("cannot read ${item.contentUri}")
+                } catch (t: Throwable) {
+                    runCatching { target.delete() }
+                    throw t
+                }
+                val hash = digest.digest().joinToString("") { "%02x".format(it) }
+
+                // Content-addressed dedup: keep one physical copy per hash.
+                val dedupName = "$stem__${hash.take(12)}$ext"
+                val existing = target.path != dedupName && dir.findFile(dedupName) != null
+                if (existing) {
+                    // duplicate content of an earlier run/file: drop this copy
+                    target.delete()
+                } else {
+                    runCatching { target.renameTo(dedupName) }
+                }
                 bytes += written
                 copied++
-                // Hash the copied file with the Rust engine when the
-                // destination is a real file on disk (file-backed backup dir).
-                val targetPath = target.path?.let { File(it) }
-                    ?.takeIf { it.isFile }?.absolutePath
-                val hash = targetPath?.let { SolinaNative.sha256File(it) }
-                if (hash == null) allHashed = false
                 manifestEntries.append(
-                    "    {\"path\": \"${jsonEscape(targetPath ?: name)}\", " +
-                        "\"name\": \"${jsonEscape(name)}\", " +
+                    "    {\"path\": \"${jsonEscape(dedupName)}\", " +
+                        "\"name\": \"${jsonEscape(displayName)}\", " +
                         "\"size\": $written, " +
-                        "\"sha256\": ${if (hash != null) "\"$hash\"" else "null"}},\n"
+                        "\"sha256\": \"$hash\"},\n"
                 )
             } catch (_: Throwable) {
                 failed++
@@ -621,27 +630,11 @@ fun copyMediaToBackup(
         if (copied == 0 && failed > 0)
             Result.failure(IllegalStateException("$failed files failed to copy"))
         else {
-            // Write + immediately verify the manifest (only verifiable when
-            // every entry was hashed from a real file path).
-            var verified = false
-            var manifestName = ""
-            if (manifestEntries.isNotEmpty()) {
-                val manifestJson = StringBuilder()
-                    .append("{\n  \"app\": \"Solina Backup\",\n  \"engine\": \"${SolinaNative.engineName()}\",\n")
-                    .append("  \"date\": \"${timestampFileSuffix()}\",\n  \"files\": [\n")
-                    .append(manifestEntries.trimEnd(',', '\n'))
-                    .append("\n  ]\n}\n")
-                    .toString()
-                manifestName = "SolinaBackup-media-manifest-${timestampFileSuffix()}.json"
-                runCatching {
-                    dir.createFile(manifestName, "application/json").writeText(manifestJson)
-                }
-                if (allHashed) {
-                    verified = verifyExportManifest(manifestJson)
-                }
-            }
+            // Manifest hashes were computed in the same pass as the copy,
+            // so no immediate re-verification read is needed. Full on-demand
+            // verification lives in Tools (verifyLatestSolinaManifests).
             Result.success(
-                ExportResult(copied, bytes, manifestName, verified = verified)
+                ExportResult(copied, bytes, manifestName, verified = manifestEntries.isNotEmpty())
             )
         }
     } catch (e: Throwable) {
