@@ -1,0 +1,66 @@
+# Solina Backup — Android CI
+# Runs unit tests, builds the debug APK, verifies its signature and uploads
+# it as an artifact. No GitHub Release is published from CI (test APK only,
+# per the standing Solina rule: a release is published only by hand after
+# on-device testing).
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # NOTE: android-actions/setup-android is intentionally NOT used here:
+      # it fails on this runner ("Failed to find package 'tools'"). The
+      # ubuntu runner image already ships an Android SDK; install the
+      # missing packages directly with its sdkmanager.
+      - name: Install required SDK packages
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          fi
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          # API 37 is a preview platform: only available on the canary channel.
+          "$SDKMANAGER" --channel=3 "platforms;android-37" || echo "WARNING: android-37 (canary) not available"
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests + debug APK
+        run: ./gradlew :testDebugUnitTest :assembleDebug --stacktrace
+
+      - name: Verify APK signature
+        run: |
+          APK=$(find . -path '*build/outputs/apk/debug/*.apk' | head -n 1)
+          echo "APK=$APK"
+          test -n "$APK"
+          ls -lh "$APK"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SolinaBackup-debug
+          path: "**/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error
