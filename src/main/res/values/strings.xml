@@ -596,4 +596,10 @@
     <string name="solina_unknown">Unknown</string>
     <string name="solina_no_permission">Permission missing</string>
     <string name="solina_open_apps">Open app list</string>
+    <string name="solina_contacts_restore">Restore contacts from .vcf</string>
+    <string name="solina_contacts_imported">Imported %1$d contacts</string>
+    <string name="solina_home_periodic_title">Daily media/contacts/system backup</string>
+    <string name="solina_home_periodic_summary">Runs the Home engines once per day under battery-safe conditions</string>
+    <string name="solina_export_encrypted">Encrypted (password-protected)</string>
+    <string name="solina_verify_exports">Verify Solina export manifests</string>
 </resources>

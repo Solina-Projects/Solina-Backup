@@ -180,4 +180,10 @@
     <string name="solina_unknown">نامشخص</string>
     <string name="solina_no_permission">دسترسی داده نشده</string>
     <string name="solina_open_apps">باز کردن لیست برنامه‌ها</string>
+    <string name="solina_contacts_restore">بازگرداندن مخاطبین از vCard</string>
+    <string name="solina_contacts_imported">‏%1$d مخاطب بازگردانده شد</string>
+    <string name="solina_home_periodic_title">بکاپ روزانهٔ مدیا/مخاطبین/سیستم</string>
+    <string name="solina_home_periodic_summary">موتورهای خانه را هر روز در شرایط کم‌مصرف باتری اجرا می‌کند</string>
+    <string name="solina_export_encrypted">رمزنگاری‌شده (با گذرواژه)</string>
+    <string name="solina_verify_exports">بازبینی manifestهای خروجی سولینا</string>
 </resources>
