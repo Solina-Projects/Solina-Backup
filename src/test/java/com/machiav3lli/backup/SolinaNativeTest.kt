@@ -115,17 +115,14 @@ class SolinaNativeTest {
     }
 
     @Test
-    fun `rust and kotlin aes formats match`() {
+    fun `rust and kotlin aes formats match`(@TempDir dir: File) {
         // Both engines write nonce(12) || ciphertext+tag; the Kotlin side is
         // tested here, the Rust side in `cargo test` (aes_round_trip). The
         // shared layout is what makes files interchangeable between engines.
-        assertEquals(12 + 16, SolinaFallback.run {
-            // encrypt 0 bytes: output is exactly nonce + tag
-            val dir = createTempDir()
-            val plain = File(dir, "p").apply { writeBytes(ByteArray(0)) }
-            val enc = File(dir, "e")
-            assertTrue(aesEncryptFile(plain, enc, "00".repeat(32)))
-            enc.length().toInt()
-        })
+        // Encrypt 0 bytes: output is exactly nonce + tag.
+        val plain = File(dir, "p").apply { writeBytes(ByteArray(0)) }
+        val enc = File(dir, "e")
+        assertTrue(SolinaFallback.aesEncryptFile(plain, enc, "00".repeat(32)))
+        assertEquals(12 + 16, enc.length().toInt())
     }
 }
