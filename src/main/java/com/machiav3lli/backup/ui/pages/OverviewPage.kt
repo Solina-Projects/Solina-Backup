@@ -277,8 +277,11 @@ fun OverviewPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = if (isRoot) stringResource(R.string.solina_root_active)
-                            else stringResource(R.string.solina_root_inactive),
+                            text = when (rootMode) {
+                                null -> stringResource(R.string.solina_root_checking)
+                                true -> stringResource(R.string.solina_root_active)
+                                false -> stringResource(R.string.solina_root_inactive)
+                            },
                             style = MaterialTheme.typography.titleLarge
                         )
                         Text(
@@ -661,9 +664,9 @@ private fun CategoryRow(
                 Text(text = subtitle, style = MaterialTheme.typography.bodyMedium)
             }
             Icon(
-                imageVector = Phosphor.CheckCircle,
+                imageVector = Phosphor.ArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
