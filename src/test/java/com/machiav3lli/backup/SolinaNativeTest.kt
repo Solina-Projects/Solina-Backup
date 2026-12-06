@@ -122,13 +122,17 @@ class SolinaNativeTest {
         // The Kotlin side is tested here, the Rust side in `cargo test`
         // (aes_chunked_round_trip_multichunk). The shared layout is what
         // makes files interchangeable between engines.
-        // Encrypt 0 bytes: magic + one (empty) chunk header + tag.
+        // Encrypt 0 bytes: both engines stop at the first 0-length read, so
+        // the file is exactly the magic with no chunk after it.
         val plain = File(dir, "p").apply { writeBytes(ByteArray(0)) }
         val enc = File(dir, "e")
+        val dec = File(dir, "d")
         assertTrue(SolinaFallback.aesEncryptFile(plain, enc, "00".repeat(32)))
         val bytes = enc.readBytes()
-        assertEquals(5 + 12 + 4 + 16, bytes.size)
+        assertEquals(5, bytes.size)
         assertEquals("SLIN1", String(bytes, 0, 5, Charsets.US_ASCII))
+        assertTrue(SolinaFallback.aesDecryptFile(enc, dec, "00".repeat(32)))
+        assertEquals(0, dec.length())
     }
 
     @Test
