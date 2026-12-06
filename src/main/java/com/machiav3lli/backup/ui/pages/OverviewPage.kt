@@ -212,102 +212,249 @@ fun OverviewPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // ---- status card: root / non-root look + last backup (real values) ----
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = if (isRoot) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh
-            ),
-            modifier = Modifier.fillMaxWidth()
+        // Brand/header: the home screen is a control centre, not another app list.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "SOLINA",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.home),
+                    style = MaterialTheme.typography.headlineMedium
+                )
+            }
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                     Icon(
                         imageVector = if (isRoot) Phosphor.ShieldCheckered else Phosphor.Warning,
                         contentDescription = null,
-                        modifier = Modifier.size(40.dp),
                         tint = if (isRoot) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.tertiary
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = when (rootMode) {
-                                null -> stringResource(R.string.solina_root_checking)
-                                true -> stringResource(R.string.solina_mode_root)
-                                false -> stringResource(R.string.solina_mode_nonroot)
-                            },
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        Text(
-                            text = stringResource(
-                                if (isRoot) R.string.solina_root_active
-                                else R.string.solina_root_inactive
-                            ),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                // Mode display: the detected mode is highlighted. This is a
-                // display of the real detected mode, not a toggle that
-                // pretends to change it — tapping explains the mode.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModeChip(
-                        text = stringResource(R.string.solina_mode_root),
-                        selected = isRoot,
-                        onClick = { showRootInfo = true }
-                    )
-                    ModeChip(
-                        text = stringResource(R.string.solina_mode_nonroot),
-                        selected = rootMode == false,
-                        onClick = { showRootInfo = true }
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Phosphor.Clock,
-                        contentDescription = null,
+                        else MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (lastBackup != null) {
-                            stringResource(
-                                R.string.solina_last_backup,
-                                formatBackupDate(lastBackup)
-                            )
-                        } else {
-                            stringResource(R.string.solina_never_backed_up)
+                        text = when (rootMode) {
+                            null -> stringResource(R.string.solina_root_checking)
+                            true -> stringResource(R.string.solina_mode_root)
+                            false -> stringResource(R.string.solina_mode_nonroot)
                         },
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
         }
 
-        // ---- quick backup: straight into Neo's real batch backup ----
-        Button(
-            onClick = { confirmQuick = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
+        // Main protection status and last successful backup.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isRoot) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh
+            ),
+            shape = MaterialTheme.shapes.extraLarge
         ) {
-            Icon(imageVector = Phosphor.Play, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(text = stringResource(R.string.solina_quick_backup))
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (isRoot) stringResource(R.string.solina_root_active)
+                            else stringResource(R.string.solina_root_inactive),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = if (lastBackup != null) {
+                                stringResource(
+                                    R.string.solina_last_backup,
+                                    formatBackupDate(lastBackup)
+                                )
+                            } else {
+                                stringResource(R.string.solina_never_backed_up)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = if (isRoot) Phosphor.ShieldCheckered else Phosphor.Warning,
+                        contentDescription = null,
+                        modifier = Modifier.size(42.dp),
+                        tint = if (isRoot) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.tertiary
+                    )
+                }
+                TextButton(
+                    onClick = { showRootInfo = true },
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isRoot) R.string.solina_mode_root
+                            else R.string.solina_mode_nonroot
+                        )
+                    )
+                }
+            }
         }
 
-        // ---- storage bar + storage choice (real StatFs, real location) ----
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
+        // Two primary tasks stay visible without scrolling through category lists.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = { confirmQuick = true },
+                modifier = Modifier.weight(1.25f).height(54.dp),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Icon(imageVector = Phosphor.Play, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(text = stringResource(R.string.solina_quick_backup))
+            }
+            OutlinedButton(
+                onClick = { openPage(NavItem.Restore) },
+                modifier = Modifier.weight(0.9f).height(54.dp),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Icon(
+                    imageVector = Phosphor.Clock,
+                    contentDescription = null
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(text = stringResource(R.string.restore))
+            }
+        }
+
+        // At-a-glance data coverage.
+        Text(
+            text = stringResource(R.string.solina_categories),
+            style = MaterialTheme.typography.titleLarge
+        )
+        val s = stats
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SummaryTile(
+                modifier = Modifier.weight(1f),
+                icon = Phosphor.ArchiveTray,
+                value = s?.appsCount?.toString() ?: "—",
+                label = stringResource(R.string.solina_cat_apps)
+            )
+            SummaryTile(
+                modifier = Modifier.weight(1f),
+                icon = Phosphor.FolderNotch,
+                value = s?.mediaCount?.toString() ?: "—",
+                label = stringResource(R.string.solina_cat_media)
+            )
+            SummaryTile(
+                modifier = Modifier.weight(1f),
+                icon = Phosphor.AddressBook,
+                value = s?.contactsCount?.toString() ?: "—",
+                label = stringResource(R.string.solina_cat_contacts)
+            )
+        }
+
+        // Detailed categories remain available, but are visually secondary to the main actions.
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            CategoryRow(
+                icon = Phosphor.ArchiveTray,
+                title = stringResource(R.string.solina_cat_apps),
+                subtitle = s?.let {
+                    stringResource(
+                        R.string.solina_cat_apps_sub,
+                        it.appsCount,
+                        formatBytes(context, it.backupsTotalBytes)
+                    )
+                } ?: stringResource(R.string.solina_unknown),
+                onClick = { openCategory = OverviewCategory.APPS }
+            )
+            CategoryRow(
+                icon = Phosphor.FolderNotch,
+                title = stringResource(R.string.solina_cat_media),
+                subtitle = s?.let {
+                    if (it.mediaCount != null && it.mediaBytes != null)
+                        stringResource(
+                            R.string.solina_cat_media_sub,
+                            it.mediaCount,
+                            formatBytes(context, it.mediaBytes)
+                        )
+                    else stringResource(R.string.solina_no_permission)
+                } ?: stringResource(R.string.solina_unknown),
+                onClick = { openCategory = OverviewCategory.MEDIA }
+            )
+            CategoryRow(
+                icon = Phosphor.ChatDots,
+                title = stringResource(R.string.solina_cat_messages),
+                subtitle = s?.let {
+                    if (it.smsCount != null)
+                        stringResource(
+                            R.string.solina_cat_messages_sub,
+                            it.smsCount,
+                            it.mmsCount ?: 0
+                        )
+                    else stringResource(R.string.solina_no_permission)
+                } ?: stringResource(R.string.solina_unknown),
+                onClick = { openCategory = OverviewCategory.MESSAGES }
+            )
+            CategoryRow(
+                icon = Phosphor.AddressBook,
+                title = stringResource(R.string.solina_cat_contacts),
+                subtitle = s?.let {
+                    if (it.contactsCount != null)
+                        stringResource(R.string.solina_cat_contacts_sub, it.contactsCount)
+                    else stringResource(R.string.solina_no_permission)
+                } ?: stringResource(R.string.solina_unknown),
+                onClick = { openCategory = OverviewCategory.CONTACTS }
+            )
+            CategoryRow(
+                icon = Phosphor.GearSix,
+                title = stringResource(R.string.solina_cat_system),
+                subtitle = s?.let {
+                    stringResource(R.string.solina_cat_system_sub, it.systemSpecials.size + 1)
+                } ?: stringResource(R.string.solina_unknown),
+                onClick = { openCategory = OverviewCategory.SYSTEM }
+            )
+        }
+
+        // Storage is operational context, not a competing primary action.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(imageVector = Phosphor.HardDrives, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Phosphor.HardDrives,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(9.dp))
                     Text(
                         text = stringResource(R.string.solina_storage),
                         style = MaterialTheme.typography.titleMedium,
@@ -317,29 +464,37 @@ fun OverviewPage(
                         Text(text = stringResource(R.string.solina_storage_choose))
                     }
                 }
-                Spacer(Modifier.height(8.dp))
                 val volume = storage
                 if (volume != null) {
                     LinearProgressIndicator(
                         progress = { volume.usedFraction },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = volume.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.solina_storage_free,
+                                formatBytes(context, volume.freeBytes),
+                                formatBytes(context, volume.totalBytes)
+                            ),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                } else {
                     Text(
-                        text = stringResource(
-                            R.string.solina_storage_free,
-                            formatBytes(context, volume.freeBytes),
-                            formatBytes(context, volume.totalBytes)
-                        ),
+                        text = stringResource(R.string.solina_unknown),
                         style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = volume.label,
-                        style = MaterialTheme.typography.bodySmall
                     )
                 }
                 if (!storageConfigured) {
-                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = stringResource(R.string.solina_storage_not_set),
                         style = MaterialTheme.typography.bodyMedium,
@@ -349,74 +504,10 @@ fun OverviewPage(
             }
         }
 
-        // ---- backup categories (real sizes, real engines) ----
-        Text(
-            text = stringResource(R.string.solina_categories),
-            style = MaterialTheme.typography.titleMedium
-        )
-        val s = stats
-        CategoryRow(
-            icon = Phosphor.ArchiveTray,
-            title = stringResource(R.string.solina_cat_apps),
-            subtitle = s?.let {
-                stringResource(
-                    R.string.solina_cat_apps_sub,
-                    it.appsCount,
-                    formatBytes(context, it.backupsTotalBytes)
-                )
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { openCategory = OverviewCategory.APPS }
-        )
-        CategoryRow(
-            icon = Phosphor.FolderNotch,
-            title = stringResource(R.string.solina_cat_media),
-            subtitle = s?.let {
-                if (it.mediaCount != null && it.mediaBytes != null)
-                    stringResource(
-                        R.string.solina_cat_media_sub,
-                        it.mediaCount,
-                        formatBytes(context, it.mediaBytes)
-                    )
-                else stringResource(R.string.solina_no_permission)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { openCategory = OverviewCategory.MEDIA }
-        )
-        CategoryRow(
-            icon = Phosphor.ChatDots,
-            title = stringResource(R.string.solina_cat_messages),
-            subtitle = s?.let {
-                if (it.smsCount != null)
-                    stringResource(
-                        R.string.solina_cat_messages_sub,
-                        it.smsCount,
-                        it.mmsCount ?: 0
-                    )
-                else stringResource(R.string.solina_no_permission)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { openCategory = OverviewCategory.MESSAGES }
-        )
-        CategoryRow(
-            icon = Phosphor.AddressBook,
-            title = stringResource(R.string.solina_cat_contacts),
-            subtitle = s?.let {
-                if (it.contactsCount != null)
-                    stringResource(R.string.solina_cat_contacts_sub, it.contactsCount)
-                else stringResource(R.string.solina_no_permission)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { openCategory = OverviewCategory.CONTACTS }
-        )
-        CategoryRow(
-            icon = Phosphor.GearSix,
-            title = stringResource(R.string.solina_cat_system),
-            subtitle = s?.let {
-                stringResource(R.string.solina_cat_system_sub, it.systemSpecials.size + 1)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { openCategory = OverviewCategory.SYSTEM }
-        )
-        // Link back to the app list: the two screens share the same data.
         OutlinedButton(
             onClick = { openPage(NavItem.AppManagement) },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = MaterialTheme.shapes.large
         ) {
             Text(text = stringResource(R.string.solina_open_apps))
         }
@@ -491,6 +582,45 @@ fun OverviewPage(
                 openPage(NavItem.AppManagement)
             }
         )
+    }
+}
+
+
+@Composable
+private fun SummaryTile(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    value: String,
+    label: String,
+) {
+    Card(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
     }
 }
 
