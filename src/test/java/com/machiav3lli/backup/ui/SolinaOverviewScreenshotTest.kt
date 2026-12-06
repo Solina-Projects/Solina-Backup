@@ -84,6 +84,7 @@ class SolinaOverviewScreenshotTest {
                     ),
                     onRootInfo = {},
                     onQuickBackup = {},
+                    onRestore = {},
                     onChooseStorage = {},
                     onOpenCategory = {},
                 )
