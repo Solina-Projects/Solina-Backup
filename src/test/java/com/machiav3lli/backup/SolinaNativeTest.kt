@@ -1,5 +1,6 @@
 package com.machiav3lli.backup
 
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -142,7 +143,7 @@ class SolinaNativeTest {
         val key = "ab".repeat(32)
         assertTrue(SolinaFallback.aesEncryptFile(plain, enc, key))
         assertTrue(SolinaFallback.aesDecryptFile(enc, dec, key))
-        assertTrue(plain.contentEquals(dec))
+        assertArrayEquals(plain.readBytes(), dec.readBytes())
         assertFalse(SolinaFallback.aesDecryptFile(enc, dec, "cd".repeat(32)))
     }
 }
