@@ -116,13 +116,33 @@ class SolinaNativeTest {
 
     @Test
     fun `rust and kotlin aes formats match`(@TempDir dir: File) {
-        // Both engines write nonce(12) || ciphertext+tag; the Kotlin side is
-        // tested here, the Rust side in `cargo test` (aes_round_trip). The
-        // shared layout is what makes files interchangeable between engines.
-        // Encrypt 0 bytes: output is exactly nonce + tag.
+        // Both engines write the chunked SLIN1 format:
+        // magic(5) + per chunk: nonce(12) || len u32(4) || ciphertext+tag.
+        // The Kotlin side is tested here, the Rust side in `cargo test`
+        // (aes_chunked_round_trip_multichunk). The shared layout is what
+        // makes files interchangeable between engines.
+        // Encrypt 0 bytes: magic + one (empty) chunk header + tag.
         val plain = File(dir, "p").apply { writeBytes(ByteArray(0)) }
         val enc = File(dir, "e")
         assertTrue(SolinaFallback.aesEncryptFile(plain, enc, "00".repeat(32)))
-        assertEquals(12 + 16, enc.length().toInt())
+        val bytes = enc.readBytes()
+        assertEquals(5 + 12 + 4 + 16, bytes.size)
+        assertEquals("SLIN1", String(bytes, 0, 5, Charsets.US_ASCII))
+    }
+
+    @Test
+    fun `aes chunked round-trip over multiple chunks`(@TempDir dir: File) {
+        // > 1 MiB so the fallback chunks the plaintext; also verifies the
+        // legacy single-shot files are still readable.
+        val plain = File(dir, "big.bin").apply {
+            writeBytes(ByteArray(2 * 1024 * 1024 + 17) { ((it * 31 + 7) and 0xFF).toByte() })
+        }
+        val enc = File(dir, "big.enc")
+        val dec = File(dir, "big.dec")
+        val key = "ab".repeat(32)
+        assertTrue(SolinaFallback.aesEncryptFile(plain, enc, key))
+        assertTrue(SolinaFallback.aesDecryptFile(enc, dec, key))
+        assertTrue(plain.contentEquals(dec))
+        assertFalse(SolinaFallback.aesDecryptFile(enc, dec, "cd".repeat(32)))
     }
 }

@@ -52,7 +52,7 @@ object BackupIntegrity {
         var written = 0
         runCatching {
             backupDir.listFiles(useCache = false).forEach { archive ->
-                val name = archive.name
+                val name = archive.name ?: return@forEach
                 if (!isArchive(name)) return@forEach
                 val sidecarName = "$name.sha256"
                 if (backupDir.findFile(sidecarName) != null) return@forEach
