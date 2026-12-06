@@ -104,7 +104,7 @@ internal fun OverviewContent(
                 Icon(
                     imageVector = if (state.isRoot) Phosphor.ShieldCheckered else Phosphor.Warning,
                     contentDescription = null,
-                    modifier = Modifier.size(Sizes.iconMedium),
+                    modifier = Modifier.size(Sizes.icon),
                     tint = if (state.isRoot) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.tertiary
                 )
@@ -370,7 +370,7 @@ private fun SummaryTile(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(Sizes.iconMedium)
+                modifier = Modifier.size(Sizes.icon)
             )
             Text(text = value, style = MaterialTheme.typography.headlineSmall)
             Text(
