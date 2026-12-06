@@ -618,6 +618,45 @@ mod tests {
     }
 
     #[test]
+    fn aes_chunked_round_trip_multichunk() {
+        let dir = tmp_dir("aes_chunked");
+        // 2.5 MiB of deterministic pseudo-random data => more than 2 chunks.
+        let mut plain = Vec::with_capacity(2_621_440);
+        let mut x: u32 = 0x12345678;
+        for _ in 0..2_621_440 {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            plain.push((x >> 24) as u8);
+        }
+        let plain_path = write_file(&dir, "big.bin", &plain);
+        let enc = dir.join("big.enc");
+        let dec = dir.join("big.dec");
+        let key = "ab".repeat(32);
+        aes_encrypt_file(&plain_path, &enc, &key).unwrap();
+        assert_eq!(b"SLIN1", &std::fs::read(&enc).unwrap()[..5]);
+        aes_decrypt_file(&enc, &dec, &key).unwrap();
+        assert_eq!(std::fs::read(&dec).unwrap(), plain);
+        assert!(aes_decrypt_file(&enc, &dec, &"cd".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn aes_legacy_format_still_decrypts() {
+        use aes_gcm::aead::Aead;
+        let dir = tmp_dir("aes_legacy");
+        let plain_path = write_file(&dir, "p.txt", b"legacy secret");
+        let key = "00".repeat(32);
+        let cipher = Aes256Gcm::new_from_slice(&[0u8; 32]).unwrap();
+        let nonce_bytes = [7u8; 12];
+        let ct = cipher.encrypt(Nonce::from_slice(&nonce_bytes), b"legacy secret").unwrap();
+        let mut legacy = nonce_bytes.to_vec();
+        legacy.extend_from_slice(&ct);
+        let legacy_path = dir.join("legacy.enc");
+        std::fs::write(&legacy_path, &legacy).unwrap();
+        let dec = dir.join("legacy.dec");
+        aes_decrypt_file(&legacy_path, &dec, &key).unwrap();
+        assert_eq!(std::fs::read(&dec).unwrap(), std::fs::read(&plain_path).unwrap());
+    }
+
+    #[test]
     fn manifest_verify() {
         let dir = tmp_dir("manifest");
         let a = write_file(&dir, "a.txt", b"aaa");
