@@ -19,6 +19,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.machiav3lli.backup.R
 import com.machiav3lli.backup.ui.compose.icons.Phosphor
 import com.machiav3lli.backup.ui.compose.icons.phosphor.AddressBook
@@ -52,13 +54,6 @@ internal enum class OverviewCategory {
     APPS, MEDIA, MESSAGES, CONTACTS, SYSTEM
 }
 
-/**
- * Everything the overview draws, already measured.
- *
- * Keeping it a plain value object is what makes the screen previewable and
- * screenshot-testable: [OverviewPage] owns the ViewModel, the su check, StatFs
- * and the dialogs, and hands only the numbers to [OverviewContent].
- */
 internal data class OverviewUiState(
     val rootMode: Boolean?,
     val lastBackupMillis: Long?,
@@ -69,53 +64,77 @@ internal data class OverviewUiState(
     val isRoot: Boolean get() = rootMode == true
 }
 
-/**
- * The static half of the Home tab: status card, quick backup, storage bar and
- * the five category rows. No state, no I/O, no dialogs — it only reports taps.
- */
 @Composable
 internal fun OverviewContent(
     state: OverviewUiState,
     onRootInfo: () -> Unit,
     onQuickBackup: () -> Unit,
+    onRestore: () -> Unit,
     onChooseStorage: () -> Unit,
     onOpenCategory: (OverviewCategory) -> Unit,
 ) {
     val context = LocalContext.current
+    val stats = state.stats
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(Spacing.lg),
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
         verticalArrangement = Arrangement.spacedBy(Spacing.lg)
     ) {
-        // ---- status: one sentence plus one link. The old card said the same
-        // thing three times (title, mode chips, helper text) and the chips
-        // looked like switches, which they were not.
+        // Brand and page identity.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "SOLINA",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.nav_overview),
+                    style = MaterialTheme.typography.headlineMedium
+                )
+            }
+            TextButton(onClick = onRootInfo) {
+                Icon(
+                    imageVector = if (state.isRoot) Phosphor.ShieldCheckered else Phosphor.Warning,
+                    contentDescription = null,
+                    modifier = Modifier.size(Sizes.iconMedium),
+                    tint = if (state.isRoot) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.tertiary
+                )
+                Spacer(Modifier.width(Spacing.xs))
+                Text(
+                    text = when (state.rootMode) {
+                        null -> stringResource(R.string.solina_root_checking)
+                        true -> stringResource(R.string.solina_mode_root)
+                        false -> stringResource(R.string.solina_mode_nonroot)
+                    }
+                )
+            }
+        }
+
+        // Protection status and last successful backup.
         Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge,
             colors = CardDefaults.cardColors(
                 containerColor = if (state.isRoot) MaterialTheme.colorScheme.primaryContainer
                 else MaterialTheme.colorScheme.surfaceContainerHigh
-            ),
-            modifier = Modifier.fillMaxWidth()
+            )
         ) {
             Row(
                 modifier = Modifier.padding(Spacing.lg),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (state.isRoot) Phosphor.ShieldCheckered else Phosphor.Warning,
-                    contentDescription = null,
-                    modifier = Modifier.size(Sizes.iconXLarge),
-                    tint = if (state.isRoot) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.tertiary
-                )
-                Spacer(Modifier.width(Spacing.md))
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
                 ) {
                     Text(
                         text = when (state.rootMode) {
@@ -123,39 +142,158 @@ internal fun OverviewContent(
                             true -> stringResource(R.string.solina_root_active_brief)
                             false -> stringResource(R.string.solina_root_inactive_brief)
                         },
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleLarge
                     )
-                    Spacer(Modifier.height(Spacing.xs))
                     Text(
                         text = state.lastBackupMillis?.let {
                             stringResource(R.string.solina_last_backup, formatBackupDate(it))
                         } ?: stringResource(R.string.solina_never_backed_up),
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                TextButton(onClick = onRootInfo) {
-                    Text(text = stringResource(R.string.solina_root_why))
-                }
+                Icon(
+                    imageVector = if (state.isRoot) Phosphor.ShieldCheckered else Phosphor.Warning,
+                    contentDescription = null,
+                    modifier = Modifier.size(Sizes.iconXLarge),
+                    tint = if (state.isRoot) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.tertiary
+                )
             }
         }
 
-        // ---- quick backup: straight into Neo's real batch backup ----
-        Button(
-            onClick = onQuickBackup,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(Sizes.primaryButton)
+        // Primary actions: backup and restore, with equal visual priority.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
-            Icon(imageVector = Phosphor.Play, contentDescription = null)
-            Spacer(Modifier.width(Spacing.sm))
-            Text(text = stringResource(R.string.solina_quick_backup))
+            Button(
+                onClick = onQuickBackup,
+                modifier = Modifier.weight(1.15f).height(Sizes.primaryButton),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Icon(imageVector = Phosphor.Play, contentDescription = null)
+                Spacer(Modifier.width(Spacing.xs))
+                Text(text = stringResource(R.string.solina_quick_backup))
+            }
+            OutlinedButton(
+                onClick = onRestore,
+                modifier = Modifier.weight(0.85f).height(Sizes.primaryButton),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Text(text = stringResource(R.string.restore))
+            }
         }
 
-        // ---- storage bar + storage choice (real StatFs, real location) ----
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(Spacing.lg)) {
+        // Compact data coverage overview.
+        Text(
+            text = stringResource(R.string.solina_categories),
+            style = MaterialTheme.typography.titleLarge
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+            SummaryTile(
+                modifier = Modifier.weight(1f),
+                icon = Phosphor.ArchiveTray,
+                value = stats?.appsCount?.toString()?.localizedDigits() ?: "—",
+                label = stringResource(R.string.solina_cat_apps)
+            )
+            SummaryTile(
+                modifier = Modifier.weight(1f),
+                icon = Phosphor.FolderNotch,
+                value = stats?.mediaCount?.toString()?.localizedDigits() ?: "—",
+                label = stringResource(R.string.solina_cat_media)
+            )
+            SummaryTile(
+                modifier = Modifier.weight(1f),
+                icon = Phosphor.AddressBook,
+                value = stats?.contactsCount?.toString()?.localizedDigits() ?: "—",
+                label = stringResource(R.string.solina_cat_contacts)
+            )
+        }
+
+        // Detailed categories remain one tap away, but are secondary to the main tasks.
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            CategoryRow(
+                icon = Phosphor.ArchiveTray,
+                title = stringResource(R.string.solina_cat_apps),
+                subtitle = stats?.let {
+                    stringResource(
+                        R.string.solina_cat_apps_sub,
+                        it.appsCount,
+                        formatBytes(context, it.backupsTotalBytes)
+                    )
+                } ?: stringResource(R.string.solina_unknown),
+                onClick = { onOpenCategory(OverviewCategory.APPS) }
+            )
+            CategoryRow(
+                icon = Phosphor.FolderNotch,
+                title = stringResource(R.string.solina_cat_media),
+                subtitle = stats?.let {
+                    if (it.mediaCount != null && it.mediaBytes != null)
+                        stringResource(
+                            R.string.solina_cat_media_sub,
+                            it.mediaCount,
+                            formatBytes(context, it.mediaBytes)
+                        )
+                    else stringResource(R.string.solina_no_permission)
+                } ?: stringResource(R.string.solina_unknown),
+                onClick = { onOpenCategory(OverviewCategory.MEDIA) }
+            )
+            CategoryRow(
+                icon = Phosphor.ChatDots,
+                title = stringResource(R.string.solina_cat_messages),
+                subtitle = stats?.let {
+                    if (it.smsCount != null)
+                        stringResource(R.string.solina_cat_messages_sub, it.smsCount, it.mmsCount ?: 0)
+                    else stringResource(R.string.solina_no_permission)
+                } ?: stringResource(R.string.solina_unknown),
+                onClick = { onOpenCategory(OverviewCategory.MESSAGES) }
+            )
+            CategoryRow(
+                icon = Phosphor.AddressBook,
+                title = stringResource(R.string.solina_cat_contacts),
+                subtitle = stats?.let {
+                    if (it.contactsCount != null)
+                        stringResource(R.string.solina_cat_contacts_sub, it.contactsCount)
+                    else stringResource(R.string.solina_no_permission)
+                } ?: stringResource(R.string.solina_unknown),
+                onClick = { onOpenCategory(OverviewCategory.CONTACTS) }
+            )
+            CategoryRow(
+                icon = Phosphor.GearSix,
+                title = stringResource(R.string.solina_cat_system),
+                subtitle = stats?.let {
+                    pluralStringResource(
+                        R.plurals.solina_cat_system_sub,
+                        it.systemSpecials.size + 1,
+                        it.systemSpecials.size + 1,
+                    )
+                } ?: stringResource(R.string.solina_unknown),
+                onClick = { onOpenCategory(OverviewCategory.SYSTEM) }
+            )
+        }
+
+        // Storage status is kept below content coverage, not competing with the main actions.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(Spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(imageVector = Phosphor.HardDrives, contentDescription = null)
+                    Icon(
+                        imageVector = Phosphor.HardDrives,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                     Spacer(Modifier.width(Spacing.sm))
                     Text(
                         text = stringResource(R.string.solina_storage),
@@ -166,22 +304,17 @@ internal fun OverviewContent(
                         Text(text = stringResource(R.string.solina_storage_choose))
                     }
                 }
-                Spacer(Modifier.height(Spacing.sm))
                 val volume = state.volume
                 if (volume != null) {
-                    // The bar fills with what is USED, so the text has to talk
-                    // about usage as well: it used to say "free of total" next
-                    // to a usage bar, and the two contradicted each other.
                     LinearProgressIndicator(
                         progress = { volume.usedFraction },
                         color = when {
                             volume.usedFraction >= 0.95f -> MaterialTheme.colorScheme.error
                             volume.usedFraction >= 0.85f -> MaterialTheme.colorScheme.tertiary
-                            else                          -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.primary
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(Spacing.sm))
                     Text(
                         text = stringResource(
                             R.string.solina_storage_usage,
@@ -193,91 +326,60 @@ internal fun OverviewContent(
                     )
                     Text(
                         text = volume.label,
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.solina_unknown),
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
                 if (!state.storageConfigured) {
-                    Spacer(Modifier.height(Spacing.xs))
-                    // The text says "tap to choose", so tapping has to do it.
                     Text(
                         text = stringResource(R.string.solina_storage_not_set),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onChooseStorage)
-                            .padding(vertical = Spacing.xs)
+                        modifier = Modifier.clickable(onClick = onChooseStorage)
                     )
                 }
             }
         }
+    }
+}
 
-        // ---- backup categories (real sizes, real engines) ----
-        Text(
-            text = stringResource(R.string.solina_categories),
-            style = MaterialTheme.typography.titleMedium
+@Composable
+private fun SummaryTile(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    value: String,
+    label: String,
+) {
+    Card(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
         )
-        val s = state.stats
-        CategoryRow(
-            icon = Phosphor.ArchiveTray,
-            title = stringResource(R.string.solina_cat_apps),
-            subtitle = s?.let {
-                stringResource(
-                    R.string.solina_cat_apps_sub,
-                    it.appsCount,
-                    formatBytes(context, it.backupsTotalBytes)
-                )
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { onOpenCategory(OverviewCategory.APPS) }
-        )
-        CategoryRow(
-            icon = Phosphor.FolderNotch,
-            title = stringResource(R.string.solina_cat_media),
-            subtitle = s?.let {
-                if (it.mediaCount != null && it.mediaBytes != null)
-                    stringResource(
-                        R.string.solina_cat_media_sub,
-                        it.mediaCount,
-                        formatBytes(context, it.mediaBytes)
-                    )
-                else stringResource(R.string.solina_no_permission)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { onOpenCategory(OverviewCategory.MEDIA) }
-        )
-        CategoryRow(
-            icon = Phosphor.ChatDots,
-            title = stringResource(R.string.solina_cat_messages),
-            subtitle = s?.let {
-                if (it.smsCount != null)
-                    stringResource(R.string.solina_cat_messages_sub, it.smsCount, it.mmsCount ?: 0)
-                else stringResource(R.string.solina_no_permission)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { onOpenCategory(OverviewCategory.MESSAGES) }
-        )
-        CategoryRow(
-            icon = Phosphor.AddressBook,
-            title = stringResource(R.string.solina_cat_contacts),
-            subtitle = s?.let {
-                if (it.contactsCount != null)
-                    stringResource(R.string.solina_cat_contacts_sub, it.contactsCount)
-                else stringResource(R.string.solina_no_permission)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { onOpenCategory(OverviewCategory.CONTACTS) }
-        )
-        CategoryRow(
-            icon = Phosphor.GearSix,
-            title = stringResource(R.string.solina_cat_system),
-            subtitle = s?.let {
-                pluralStringResource(
-                    R.plurals.solina_cat_system_sub,
-                    it.systemSpecials.size + 1,
-                    it.systemSpecials.size + 1,
-                )
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { onOpenCategory(OverviewCategory.SYSTEM) }
-        )
-        // No "open app list" button here: the Apps category row above already
-        // opens that list, and a second copy at the bottom was a dead end.
+    ) {
+        Column(
+            modifier = Modifier.padding(Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(Sizes.iconMedium)
+            )
+            Text(text = value, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -289,9 +391,11 @@ private fun CategoryRow(
     onClick: () -> Unit,
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
     ) {
         Row(
             modifier = Modifier.padding(Spacing.lg),
@@ -304,21 +408,21 @@ private fun CategoryRow(
                 tint = MaterialTheme.colorScheme.primary
             )
             Spacer(Modifier.width(Spacing.md))
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 Text(text = title, style = MaterialTheme.typography.titleMedium)
-                Text(text = subtitle, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            // A chevron ("this opens something"), not a check mark: the row
-            // is a way in, and a tick claimed a confirmation that never happened.
             Icon(
                 imageVector = Phosphor.CaretDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .size(Sizes.iconSmall)
-                    .rotate(
-                        if (LocalLayoutDirection.current == LayoutDirection.Rtl) 90f else -90f
-                    )
+                    .rotate(if (LocalLayoutDirection.current == LayoutDirection.Rtl) 90f else -90f)
             )
         }
     }
