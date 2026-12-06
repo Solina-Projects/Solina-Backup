@@ -406,7 +406,7 @@ fun AppPage(
                         )
                     }
                 }
-                item(span = { GridItemSpan(columns) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -428,7 +428,7 @@ fun AppPage(
                         )
                     }
                 }
-                item(span = { GridItemSpan(columns) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -461,7 +461,7 @@ fun AppPage(
                         }
                     }
                 }
-                item(span = { GridItemSpan(columns) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     TitleText(textId = R.string.title_backup_management)
                 }
                 if (pkg.isInstalled || pkg.isSpecial) item(span = { GridItemSpan((maxLineSpan / 2).coerceAtLeast(1)) }) {
@@ -505,7 +505,7 @@ fun AppPage(
                         }
                     }
                 }
-                item(span = { GridItemSpan(columns) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TitleText(textId = R.string.stats_backups)
                         if (pref_numBackupRevisions.value > 0) Text(
@@ -520,7 +520,7 @@ fun AppPage(
                 }
                 this.items(
                     items = pkg.backupsNewestFirst,
-                    span = { GridItemSpan(columns) }) {
+                    span = { GridItemSpan(maxLineSpan) }) {
                     BackupItem(
                         it,
                         onRestore = { item ->
