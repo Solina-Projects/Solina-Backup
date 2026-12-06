@@ -51,6 +51,7 @@ import com.machiav3lli.backup.ui.pages.pref_backupPauseApps
 import com.machiav3lli.backup.ui.pages.pref_backupTarCmd
 import com.machiav3lli.backup.ui.pages.pref_enableStorageCheck
 import com.machiav3lli.backup.ui.pages.pref_fakeBackupSeconds
+import com.machiav3lli.backup.utils.BackupIntegrity
 import com.machiav3lli.backup.utils.CIPHER_ALGORITHM
 import com.machiav3lli.backup.utils.CryptoSetupException
 import com.machiav3lli.backup.utils.FileUtils.BackupLocationInAccessibleException
@@ -205,6 +206,11 @@ open class BackupAppAction(context: Context, work: AppActionWork?, shell: ShellH
                 }
                 StorageFile.invalidateCache(backupInstanceDir)
                 val backupSize = backupInstanceDir.listFiles().sumOf { it.size }
+
+                // Solina: Rust-accelerated integrity checksums (.sha256
+                // sidecars) for the freshly written archives, so restores can
+                // detect corrupted backup files.
+                runCatching { BackupIntegrity.writeChecksumSidecars(backupInstanceDir) }
                 backupBuilder.setSize(backupSize)
 
                 backup = backupBuilder.createBackup()
