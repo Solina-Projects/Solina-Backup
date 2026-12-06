@@ -227,6 +227,7 @@ fun OverviewPage(
         ),
         onRootInfo = { showRootInfo = true },
         onQuickBackup = { quickSheet = true },
+        onRestore = { openPage(NavItem.Restore) },
         onChooseStorage = { openStorageChooser = true },
         onOpenCategory = { openCategory = it },
     )
