@@ -75,8 +75,12 @@ object BackupIntegrity {
     /**
      * Writes a `.kdf` marker next to every archive in [backupDir] that has
      * none, recording the PBKDF2 iteration count used to create it. Only call
-     * this for a directory whose archives are password-encrypted: an archive
-     * without a marker is treated as legacy (2020 iterations) on restore.
+     * this for a directory whose archives are password-encrypted.
+     *
+     * The markers are informational: password-encrypted archives written by
+     * this build carry the same parameters in a plaintext header inside the
+     * archive itself, and restores prefer that header. A marker that fails to
+     * be written therefore cannot make a restore use the legacy parameters.
      */
     fun writeKdfMarkers(backupDir: StorageFile): Int {
         var written = 0

@@ -53,6 +53,7 @@ import com.machiav3lli.backup.ui.pages.pref_enableStorageCheck
 import com.machiav3lli.backup.ui.pages.pref_fakeBackupSeconds
 import com.machiav3lli.backup.utils.BackupIntegrity
 import com.machiav3lli.backup.utils.CIPHER_ALGORITHM
+import com.machiav3lli.backup.utils.CURRENT_KDF_ITERATIONS
 import com.machiav3lli.backup.utils.CryptoSetupException
 import com.machiav3lli.backup.utils.FileUtils.BackupLocationInAccessibleException
 import com.machiav3lli.backup.utils.FileUtils.checkAvailableStorage
@@ -67,6 +68,7 @@ import com.machiav3lli.backup.utils.getCryptoSalt
 import com.machiav3lli.backup.utils.getEncryptionPassword
 import com.machiav3lli.backup.utils.initIv
 import com.machiav3lli.backup.utils.isCompressionEnabled
+import com.machiav3lli.backup.utils.kdfHeaderText
 import com.machiav3lli.backup.utils.isEncryptionEnabled
 import com.machiav3lli.backup.utils.isPGPEncryptionEnabled
 import com.machiav3lli.backup.utils.isPasswordEncryptionEnabled
@@ -81,6 +83,7 @@ import org.pgpainless.algorithm.SymmetricKeyAlgorithm
 import timber.log.Timber
 import java.io.IOException
 import java.io.OutputStream
+import java.nio.charset.StandardCharsets
 
 open class BackupAppAction(context: Context, work: AppActionWork?, shell: ShellHandler) :
     BaseAppAction(context, work, shell) {
@@ -211,11 +214,14 @@ open class BackupAppAction(context: Context, work: AppActionWork?, shell: ShellH
                 // sidecars) for the freshly written archives, so restores can
                 // detect corrupted backup files.
                 runCatching { BackupIntegrity.writeChecksumSidecars(backupInstanceDir) }
-                // Encrypted archives also record their KDF parameters, so a
-                // restore knows which PBKDF2 iteration count to use instead of
-                // guessing (archives without a marker are legacy ones).
+                // Encrypted archives also carry a `.kdf` marker for inspection.
+                // This is best-effort: the authoritative record of the KDF
+                // parameters is the header inside the archive itself, so a
+                // marker that could not be written cannot make the restore
+                // guess wrong parameters.
                 if (isPasswordEncryptionEnabled())
                     runCatching { BackupIntegrity.writeKdfMarkers(backupInstanceDir) }
+                        .onFailure { Timber.w(it, "Could not write the KDF markers") }
                 backupBuilder.setSize(backupSize)
 
                 backup = backupBuilder.createBackup()
@@ -273,7 +279,15 @@ open class BackupAppAction(context: Context, work: AppActionWork?, shell: ShellH
                 val password = getEncryptionPassword()
                 if (iv == null) throw CryptoSetupException(Exception("IV is null"))
                 if (password.isEmpty()) throw CryptoSetupException(Exception("password is empty"))
-                outStream = outStream.encryptStream(password, getCryptoSalt(), iv)
+                // Record the KDF parameters in the archive itself (a plaintext
+                // header in front of the ciphertext). The archive stays
+                // restorable even if writing the `.kdf` marker next to it
+                // fails, so a marker problem can never leave a backup that is
+                // silently decrypted with the legacy iteration count.
+                outStream.write(kdfHeaderText().toByteArray(StandardCharsets.UTF_8))
+                outStream = outStream.encryptStream(
+                    password, getCryptoSalt(), iv, CURRENT_KDF_ITERATIONS
+                )
             }
 
             isPGPEncryptionEnabled()      -> {

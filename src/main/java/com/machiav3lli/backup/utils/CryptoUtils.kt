@@ -18,9 +18,13 @@
 package com.machiav3lli.backup.utils
 
 import timber.log.Timber
+import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.SequenceInputStream
 import java.nio.charset.StandardCharsets
 import java.security.InvalidAlgorithmParameterException
 import java.security.InvalidKeyException
@@ -107,6 +111,79 @@ fun parseKdfIterations(marker: String?): Int? =
         ?.substringAfterLast(':')
         ?.toIntOrNull()
         ?.takeIf { it in 1_000..10_000_000 }
+
+/**
+ * Magic prefix of the plaintext KDF header written in front of the ciphertext
+ * of password-encrypted archives, e.g. `SOLINAKDF1:310000\n`.
+ *
+ * The header makes an archive self-describing: a restore always knows the
+ * PBKDF2 parameters, so a failed `.kdf` marker write can never lead to a new
+ * archive being opened with the legacy key. Archives written before the
+ * header start directly with the GCM ciphertext; ciphertext beginning with
+ * these ASCII bytes is practically impossible, and a malformed header is
+ * ignored (the payload is passed through untouched).
+ */
+const val KDF_HEADER_MAGIC = "SOLINAKDF1:"
+
+/** Upper bound for a header line; anything longer is not treated as one. */
+private const val KDF_HEADER_MAX_LENGTH = 48
+
+/** The archive header for [iterations], terminated by a newline. */
+fun kdfHeaderText(iterations: Int = CURRENT_KDF_ITERATIONS): String =
+    "$KDF_HEADER_MAGIC$iterations\n"
+
+/**
+ * Iteration count a restore has to decrypt an archive's payload with: the
+ * value recorded by the archive's own header, then the one from its `.kdf`
+ * marker, and only then the legacy parameters. Precedence lives here so it is
+ * unit tested instead of only inline in the restore action.
+ */
+fun resolveKdfIterations(headerIterations: Int?, markerIterations: Int?): Int =
+    headerIterations ?: markerIterations ?: LEGACY_KDF_ITERATIONS
+
+/**
+ * An encrypted archive's self-describing header, split off from its payload.
+ * [iterations] is null for archives without a (readable) header, which are
+ * legacy archives; [stream] then still yields the complete payload.
+ */
+class EncryptedArchiveHeader(val iterations: Int?, val stream: InputStream) {
+    val hasKdfHeader: Boolean get() = iterations != null
+}
+
+/**
+ * Reads and strips the plaintext KDF header from an encrypted archive.
+ * The returned stream starts at the first payload byte for both legacy and
+ * current archives, so the caller can decrypt it with [iterations] (or the
+ * legacy parameters when there is none).
+ */
+fun InputStream.readEncryptedHeader(): EncryptedArchiveHeader {
+    val magic = KDF_HEADER_MAGIC.toByteArray(StandardCharsets.UTF_8)
+    val buffered = if (this is BufferedInputStream) this else BufferedInputStream(this)
+    val head = ByteArray(magic.size + KDF_HEADER_MAX_LENGTH)
+    buffered.mark(head.size)
+    var read = 0
+    try {
+        while (read < head.size) {
+            val n = buffered.read(head, read, head.size - read)
+            if (n <= 0) break
+            read += n
+        }
+    } catch (_: IOException) {
+        // Keep the payload as it is; reading it later reports the real error.
+    }
+    if (read > magic.size && head.copyOfRange(0, magic.size).contentEquals(magic)) {
+        val lineEnd = (magic.size until read).firstOrNull { head[it] == '\n'.code.toByte() }
+        if (lineEnd != null) {
+            val iterations = parseKdfIterations(String(head, 0, lineEnd, StandardCharsets.UTF_8))
+            if (iterations != null) {
+                val payload = ByteArrayInputStream(head, lineEnd + 1, read - lineEnd - 1)
+                return EncryptedArchiveHeader(iterations, SequenceInputStream(payload, buffered))
+            }
+        }
+    }
+    buffered.reset()
+    return EncryptedArchiveHeader(null, buffered)
+}
 
 @Throws(NoSuchAlgorithmException::class, InvalidKeySpecException::class)
 fun generateKeyFromPassword(

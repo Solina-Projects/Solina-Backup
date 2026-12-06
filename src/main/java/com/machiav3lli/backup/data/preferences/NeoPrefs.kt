@@ -651,8 +651,14 @@ class NeoPrefs private constructor(val context: Context) : KoinComponent {
         summaryId = R.string.solina_home_periodic_summary,
         icon = Phosphor.ClockCounterClockwise,
         onChanged = {
-            if ((it as PrefBoolean).value) SolinaHomeWorker.enqueueDaily()
-            else SolinaHomeWorker.cancel()
+            // WorkManager can be unavailable (e.g. during shutdown) or reject
+            // the request; that must not crash the preference write.
+            runCatching {
+                if ((it as PrefBoolean).value) SolinaHomeWorker.enqueueDaily()
+                else SolinaHomeWorker.cancel()
+            }.onFailure { e ->
+                Timber.w(e, "Could not update the daily Home backup schedule")
+            }
         },
     )
 

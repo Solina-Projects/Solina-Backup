@@ -60,7 +60,6 @@ import com.machiav3lli.backup.ui.pages.pref_restorePermissions
 import com.machiav3lli.backup.ui.pages.pref_restoreTarCmd
 import com.machiav3lli.backup.utils.BackupIntegrity
 import com.machiav3lli.backup.utils.CryptoSetupException
-import com.machiav3lli.backup.utils.LEGACY_KDF_ITERATIONS
 import com.machiav3lli.backup.utils.checkTarArchive
 import com.machiav3lli.backup.utils.copyDocumentToRootFile
 import com.machiav3lli.backup.utils.decryptStream
@@ -73,6 +72,8 @@ import com.machiav3lli.backup.utils.isPGPEncryptionEnabled
 import com.machiav3lli.backup.utils.isPGPModeEnabled
 import com.machiav3lli.backup.utils.isPasswordEncryptionEnabled
 import com.machiav3lli.backup.utils.isRestoreAllPermissions
+import com.machiav3lli.backup.utils.readEncryptedHeader
+import com.machiav3lli.backup.utils.resolveKdfIterations
 import com.machiav3lli.backup.utils.suUnpackTo
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
@@ -419,16 +420,32 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
     }
 
     /**
-     * KDF iterations the archive was encrypted with: the value its `.kdf`
-     * marker recorded, or the legacy 2020-iteration parameters for archives
-     * written before the hardened KDF (they have no marker).
+     * KDF iterations recorded by the archive's `.kdf` marker. Null when the
+     * archive has none, i.e. it was written before the hardened KDF.
      */
-    private fun kdfIterationsFor(archive: StorageFile): Int {
+    private fun kdfIterationsFor(archive: StorageFile): Int? {
         val parent = archive.parent
         val name = archive.name
-        val marked = if (parent != null && name != null)
+        return if (parent != null && name != null)
             BackupIntegrity.kdfIterations(parent, name) else null
-        return marked ?: LEGACY_KDF_ITERATIONS
+    }
+
+    /**
+     * Strips the archive's self-describing KDF header (when present) and
+     * decrypts the payload with the iteration count it records. The header
+     * inside the archive is authoritative, because a `.kdf` marker can be
+     * lost (the archive moved on its own) or fail to be written; the marker
+     * and finally the legacy parameters are only fallbacks for archives
+     * written before the header existed.
+     */
+    private fun InputStream.decryptArchive(
+        archive: StorageFile,
+        password: String,
+        iv: ByteArray,
+    ): InputStream {
+        val header = readEncryptedHeader()
+        val iterations = resolveKdfIterations(header.iterations, kdfIterationsFor(archive))
+        return header.stream.decryptStream(password, getCryptoSalt(), iv, iterations)
     }
 
     @Throws(RestoreFailedException::class, CryptoSetupException::class, IOException::class)
@@ -449,9 +466,7 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
                 if (iv == null)
                     throw RestoreFailedException("IV vector could not be read from properties file, decryption impossible")
                 Timber.d("Decryption enabled (password overwritten for this restore)")
-                inputStream = inputStream.decryptStream(
-                    overridePassword, getCryptoSalt(), iv, kdfIterationsFor(archive)
-                )
+                inputStream = inputStream.decryptArchive(archive, overridePassword, iv)
             }
 
             isEncrypted && isPasswordEncryptionEnabled()
@@ -462,9 +477,7 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
                 if (iv == null)
                     throw RestoreFailedException("IV vector could not be read from properties file, decryption impossible")
                 Timber.d("Decryption enabled")
-                inputStream = inputStream.decryptStream(
-                    password, getCryptoSalt(), iv, kdfIterationsFor(archive)
-                )
+                inputStream = inputStream.decryptArchive(archive, password, iv)
             }
 
             isEncrypted && isPGPEncryptionEnabled()
