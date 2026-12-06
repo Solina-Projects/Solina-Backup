@@ -78,7 +78,6 @@ import com.machiav3lli.backup.utils.backupDirConfigured
 import com.machiav3lli.backup.utils.backupFolderExists
 import com.machiav3lli.backup.utils.defaultFromJson
 import com.machiav3lli.backup.utils.defaultToJson
-import com.machiav3lli.backup.utils.extensions.Android
 import com.machiav3lli.backup.utils.extensions.combine
 import com.machiav3lli.backup.utils.getLanguageList
 import com.machiav3lli.backup.utils.recreateActivities
@@ -330,8 +329,9 @@ class NeoPrefs private constructor(val context: Context) : KoinComponent {
     val neoTheme = PrefTheme(
         titleId = R.string.prefs_theme,
         icon = Phosphor.Swatches,
-        defaultValue = if (Android.minSDK(31)) NeoTheme.DynamicSystem
-        else NeoTheme.SystemBlack,
+        // Solina has its own identity: purple brand theme by default,
+        // dynamic (wallpaper) colours stay an opt-in choice.
+        defaultValue = NeoTheme.Solina,
         onChanged = { MainScope().launch { onThemeChanged() } },
         dataStore = dataStore,
         dataStoreKey = UserPrefKey.NEO_THEME,

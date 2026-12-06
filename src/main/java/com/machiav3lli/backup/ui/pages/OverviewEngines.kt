@@ -32,12 +32,14 @@ import android.provider.Settings
 import android.provider.Telephony
 import android.text.format.Formatter
 import com.machiav3lli.backup.NeoApp
+import com.machiav3lli.backup.R
 import com.machiav3lli.backup.SolinaNative
 import com.machiav3lli.backup.data.entity.Package
 import com.machiav3lli.backup.data.entity.StorageFile
 import com.machiav3lli.backup.data.preferences.NeoPrefs
 import com.machiav3lli.backup.utils.backupDirConfigured
 import com.machiav3lli.backup.utils.extensions.Android
+import com.machiav3lli.backup.utils.extensions.localizedDigits
 import java.io.File
 import java.security.DigestInputStream
 import java.security.MessageDigest
@@ -165,6 +167,27 @@ fun verifyLatestMediaManifest(): Boolean {
 fun formatBytes(context: Context, bytes: Long): String =
     Formatter.formatFileSize(context, bytes)
 
+/**
+ * Maps an engine failure to a localized sentence. A raw `it.message`
+ * ("could not write contacts-… vcf", "cannot open content://…") must never
+ * reach the UI: it is English, technical and often untranslatable.
+ */
+fun solinaErrorText(context: Context, error: Throwable): String = when {
+    error is SecurityException ->
+        context.getString(R.string.solina_error_permission)
+
+    error.message == "backup location not configured" ->
+        context.getString(R.string.solina_error_no_location)
+
+    error.message?.startsWith("could not write") == true ->
+        context.getString(R.string.solina_error_write)
+
+    error.message?.contains("files failed to copy") == true ->
+        context.getString(R.string.solina_error_copy)
+
+    else -> context.getString(R.string.solina_error_generic)
+}
+
 /** Jalali (Persian) date when the device locale is Persian, Gregorian otherwise. */
 fun formatBackupDate(epochMillis: Long): String {
     return if (Locale.getDefault().language == "fa") {
@@ -180,7 +203,7 @@ fun formatBackupDate(epochMillis: Long): String {
             val day = cal.get(android.icu.util.Calendar.DATE)
             val time = SimpleDateFormat("HH:mm", Locale("fa"))
                 .format(Date(epochMillis))
-            "%04d/%02d/%02d %s".format(year, month, day, time)
+            "%04d/%02d/%02d %s".format(year, month, day, time).localizedDigits()
         } catch (_: Throwable) {
             SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
                 .format(Date(epochMillis))
@@ -395,7 +418,10 @@ private fun statFsVolume(context: Context, dir: File): BackupVolume? {
         val uuid = volume?.uuid
             ?: dir.path.split("/").getOrNull(2)?.takeIf { it.contains("-") }
         val label = runCatching { volume?.getDescription(context) }.getOrNull()
-            ?: if (uuid == null) "Internal storage" else "External storage"
+            ?: context.getString(
+                if (uuid == null) R.string.solina_storage_internal
+                else R.string.solina_storage_external
+            )
         BackupVolume(
             label = label,
             path = dir.path,

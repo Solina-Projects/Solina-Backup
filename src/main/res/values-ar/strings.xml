@@ -492,7 +492,10 @@
     <string name="solina_cat_contacts_sub">%1$d جهة اتصال</string>
     <string name="solina_contacts_hint">يتم تصدير جهات الاتصال كملف vCard واحد (.vcf) داخل مجلد النسخ، ليتم استيراده على أي هاتف.</string>
     <string name="solina_cat_system">النظام</string>
-    <string name="solina_cat_system_sub">%1$d عنصر</string>
+    <plurals name="solina_cat_system_sub">
+        <item quantity="one">%d عنصر</item>
+        <item quantity="other">%d عناصر</item>
+    </plurals>
     <string name="solina_sms">SMS و MMS</string>
     <string name="solina_call_logs">سجل المكالمات</string>
     <string name="solina_settings_snapshot">لقطة الإعدادات</string>

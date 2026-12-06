@@ -28,6 +28,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,14 +43,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,9 +65,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,11 +86,13 @@ import com.machiav3lli.backup.R
 import com.machiav3lli.backup.manager.handler.ShellHandler.Companion.isLikeRoot
 import com.machiav3lli.backup.manager.tasks.RefreshBackupsWorker
 import com.machiav3lli.backup.ui.activities.NeoActivity
+import com.machiav3lli.backup.ui.compose.theme.Sizes
+import com.machiav3lli.backup.ui.compose.theme.Spacing
 import com.machiav3lli.backup.ui.compose.icons.Phosphor
 import com.machiav3lli.backup.ui.compose.icons.phosphor.AddressBook
 import com.machiav3lli.backup.ui.compose.icons.phosphor.ArchiveTray
 import com.machiav3lli.backup.ui.compose.icons.phosphor.ChatDots
-import com.machiav3lli.backup.ui.compose.icons.phosphor.CheckCircle
+import com.machiav3lli.backup.ui.compose.icons.phosphor.CaretDown
 import com.machiav3lli.backup.ui.compose.icons.phosphor.Clock
 import com.machiav3lli.backup.ui.compose.icons.phosphor.FolderNotch
 import com.machiav3lli.backup.ui.compose.icons.phosphor.GearSix
@@ -93,6 +106,7 @@ import com.machiav3lli.backup.ui.dialogs.BaseDialog
 import com.machiav3lli.backup.ui.navigation.NavItem
 import com.machiav3lli.backup.utils.altModeToMode
 import com.machiav3lli.backup.utils.extensions.koinNeoViewModel
+import com.machiav3lli.backup.utils.extensions.localizedDigits
 import com.machiav3lli.backup.utils.setBackupDir
 import com.machiav3lli.backup.viewmodels.HomeVM
 import kotlinx.coroutines.Dispatchers
@@ -112,10 +126,6 @@ import kotlinx.coroutines.withContext
  * (Neo batch backup for apps + specials, vCard export for contacts,
  * MediaStore copy for photos/videos, settings snapshot for the system).
  */
-private enum class OverviewCategory {
-    APPS, MEDIA, MESSAGES, CONTACTS, SYSTEM
-}
-
 @Composable
 fun OverviewPage(
     homeVM: HomeVM = koinNeoViewModel(),
@@ -136,7 +146,7 @@ fun OverviewPage(
     var openCategory by remember { mutableStateOf<OverviewCategory?>(null) }
     var openStorageChooser by remember { mutableStateOf(false) }
     var showRootInfo by remember { mutableStateOf(false) }
-    var confirmQuick by remember { mutableStateOf(false) }
+    var quickSheet by remember { mutableStateOf(false) }
 
     fun refreshStorage() {
         scope.launch(Dispatchers.IO) {
@@ -203,224 +213,23 @@ fun OverviewPage(
     }
 
     val isRoot = rootMode == true
-    val lastBackup = stats?.lastBackupMillis
     val quickTargets = remember(mainState.packages) {
         mainState.packages.filter { it.isInstalled && !it.isSpecial }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // ---- status card: root / non-root look + last backup (real values) ----
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = if (isRoot) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (isRoot) Phosphor.ShieldCheckered else Phosphor.Warning,
-                        contentDescription = null,
-                        modifier = Modifier.size(40.dp),
-                        tint = if (isRoot) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.tertiary
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = when (rootMode) {
-                                null -> stringResource(R.string.solina_root_checking)
-                                true -> stringResource(R.string.solina_mode_root)
-                                false -> stringResource(R.string.solina_mode_nonroot)
-                            },
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        Text(
-                            text = stringResource(
-                                if (isRoot) R.string.solina_root_active
-                                else R.string.solina_root_inactive
-                            ),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                // Mode display: the detected mode is highlighted. This is a
-                // display of the real detected mode, not a toggle that
-                // pretends to change it — tapping explains the mode.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModeChip(
-                        text = stringResource(R.string.solina_mode_root),
-                        selected = isRoot,
-                        onClick = { showRootInfo = true }
-                    )
-                    ModeChip(
-                        text = stringResource(R.string.solina_mode_nonroot),
-                        selected = rootMode == false,
-                        onClick = { showRootInfo = true }
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Phosphor.Clock,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (lastBackup != null) {
-                            stringResource(
-                                R.string.solina_last_backup,
-                                formatBackupDate(lastBackup)
-                            )
-                        } else {
-                            stringResource(R.string.solina_never_backed_up)
-                        },
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-        }
-
-        // ---- quick backup: straight into Neo's real batch backup ----
-        Button(
-            onClick = { confirmQuick = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-        ) {
-            Icon(imageVector = Phosphor.Play, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(text = stringResource(R.string.solina_quick_backup))
-        }
-
-        // ---- storage bar + storage choice (real StatFs, real location) ----
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(imageVector = Phosphor.HardDrives, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.solina_storage),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { openStorageChooser = true }) {
-                        Text(text = stringResource(R.string.solina_storage_choose))
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                val volume = storage
-                if (volume != null) {
-                    LinearProgressIndicator(
-                        progress = { volume.usedFraction },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(
-                            R.string.solina_storage_free,
-                            formatBytes(context, volume.freeBytes),
-                            formatBytes(context, volume.totalBytes)
-                        ),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = volume.label,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                if (!storageConfigured) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.solina_storage_not_set),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        }
-
-        // ---- backup categories (real sizes, real engines) ----
-        Text(
-            text = stringResource(R.string.solina_categories),
-            style = MaterialTheme.typography.titleMedium
-        )
-        val s = stats
-        CategoryRow(
-            icon = Phosphor.ArchiveTray,
-            title = stringResource(R.string.solina_cat_apps),
-            subtitle = s?.let {
-                stringResource(
-                    R.string.solina_cat_apps_sub,
-                    it.appsCount,
-                    formatBytes(context, it.backupsTotalBytes)
-                )
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { openCategory = OverviewCategory.APPS }
-        )
-        CategoryRow(
-            icon = Phosphor.FolderNotch,
-            title = stringResource(R.string.solina_cat_media),
-            subtitle = s?.let {
-                if (it.mediaCount != null && it.mediaBytes != null)
-                    stringResource(
-                        R.string.solina_cat_media_sub,
-                        it.mediaCount,
-                        formatBytes(context, it.mediaBytes)
-                    )
-                else stringResource(R.string.solina_no_permission)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { openCategory = OverviewCategory.MEDIA }
-        )
-        CategoryRow(
-            icon = Phosphor.ChatDots,
-            title = stringResource(R.string.solina_cat_messages),
-            subtitle = s?.let {
-                if (it.smsCount != null)
-                    stringResource(
-                        R.string.solina_cat_messages_sub,
-                        it.smsCount,
-                        it.mmsCount ?: 0
-                    )
-                else stringResource(R.string.solina_no_permission)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { openCategory = OverviewCategory.MESSAGES }
-        )
-        CategoryRow(
-            icon = Phosphor.AddressBook,
-            title = stringResource(R.string.solina_cat_contacts),
-            subtitle = s?.let {
-                if (it.contactsCount != null)
-                    stringResource(R.string.solina_cat_contacts_sub, it.contactsCount)
-                else stringResource(R.string.solina_no_permission)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { openCategory = OverviewCategory.CONTACTS }
-        )
-        CategoryRow(
-            icon = Phosphor.GearSix,
-            title = stringResource(R.string.solina_cat_system),
-            subtitle = s?.let {
-                stringResource(R.string.solina_cat_system_sub, it.systemSpecials.size + 1)
-            } ?: stringResource(R.string.solina_unknown),
-            onClick = { openCategory = OverviewCategory.SYSTEM }
-        )
-        // Link back to the app list: the two screens share the same data.
-        OutlinedButton(
-            onClick = { openPage(NavItem.AppManagement) },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(text = stringResource(R.string.solina_open_apps))
-        }
-    }
+    OverviewContent(
+        state = OverviewUiState(
+            rootMode = rootMode,
+            lastBackupMillis = stats?.lastBackupMillis,
+            stats = stats,
+            volume = storage,
+            storageConfigured = storageConfigured,
+        ),
+        onRootInfo = { showRootInfo = true },
+        onQuickBackup = { quickSheet = true },
+        onChooseStorage = { openStorageChooser = true },
+        onOpenCategory = { openCategory = it },
+    )
 
     // ---- dialogs ----
     if (showRootInfo) BaseDialog(onDismiss = { showRootInfo = false }) {
@@ -437,21 +246,11 @@ fun OverviewPage(
         )
     }
 
-    if (confirmQuick) BaseDialog(onDismiss = { confirmQuick = false }) {
-        ActionsDialogUI(
-            titleText = stringResource(R.string.solina_quick_backup),
-            messageText = stringResource(
-                R.string.solina_quick_backup_confirm,
-                quickTargets.size,
-                stringResource(
-                    if (isRoot) R.string.solina_quick_backup_root
-                    else R.string.solina_quick_backup_noroot
-                )
-            ),
-            onDismiss = { confirmQuick = false },
-            primaryText = stringResource(R.string.solina_backup_now),
-            primaryIcon = Phosphor.Play,
-            primaryAction = {
+    if (quickSheet) {
+        QuickBackupSheet(
+            stats = stats,
+            isRoot = isRoot,
+            onBackupApps = {
                 val mode = altModeToMode(
                     if (isRoot) ALT_MODE_BOTH else ALT_MODE_APK,
                     true
@@ -461,12 +260,8 @@ fun OverviewPage(
                     selectedPackageNames = quickTargets.map { it.packageName },
                     selectedModes = quickTargets.map { mode }
                 )
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.solina_backup_started),
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+            },
+            onDismiss = { quickSheet = false }
         )
     }
 
@@ -495,51 +290,6 @@ fun OverviewPage(
 }
 
 @Composable
-private fun ModeChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    if (selected) {
-        FilledTonalButton(onClick = onClick) { Text(text = text) }
-    } else {
-        OutlinedButton(onClick = onClick) { Text(text = text) }
-    }
-}
-
-@Composable
-private fun CategoryRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(28.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleMedium)
-                Text(text = subtitle, style = MaterialTheme.typography.bodyMedium)
-            }
-            Icon(
-                imageVector = Phosphor.CheckCircle,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-        }
-    }
-}
-
-@Composable
 private fun StorageChooserDialog(
     onDismiss: () -> Unit,
     onChoose: (BackupVolume) -> Unit,
@@ -553,16 +303,19 @@ private fun StorageChooserDialog(
         }
     }
     BaseDialog(onDismiss = onDismiss) {
+        // Transparent: the dialog surface already paints the container.
         Card(
             shape = MaterialTheme.shapes.extraLarge,
-            modifier = Modifier.padding(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Spacing.sm),
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                containerColor = Color.Transparent
             )
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.padding(Spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(Spacing.md)
             ) {
                 Text(
                     text = stringResource(R.string.solina_storage_choose),
@@ -582,7 +335,7 @@ private fun StorageChooserDialog(
                                 .fillMaxWidth()
                                 .clickable { onChoose(volume) }
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
+                            Column(modifier = Modifier.padding(Spacing.md)) {
                                 Text(
                                     text = volume.label +
                                         if (volume.isRemovable) " (${stringResource(R.string.solina_storage_external)})"
@@ -617,6 +370,7 @@ private fun StorageChooserDialog(
  * engine or, when its engine cannot run (root-only special without root),
  * says so instead of pretending — no dead rows.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CategoryDialog(
     category: OverviewCategory,
@@ -699,7 +453,7 @@ private fun CategoryDialog(
                     onFailure = {
                         context.getString(
                             R.string.solina_backup_failed,
-                            it.message ?: ""
+                            solinaErrorText(context, it)
                         )
                     }
                 )
@@ -730,7 +484,7 @@ private fun CategoryDialog(
                         context.getString(R.string.solina_contacts_imported, it.imported)
                     },
                     onFailure = {
-                        context.getString(R.string.solina_backup_failed, it.message ?: "")
+                        context.getString(R.string.solina_backup_failed, solinaErrorText(context, it))
                     }
                 )
                 toast(result ?: "")
@@ -758,7 +512,7 @@ private fun CategoryDialog(
                         )
                     },
                     onFailure = {
-                        context.getString(R.string.solina_backup_failed, it.message ?: "")
+                        context.getString(R.string.solina_backup_failed, solinaErrorText(context, it))
                     }
                 )
                 toast(result ?: "")
@@ -782,7 +536,7 @@ private fun CategoryDialog(
                         )
                     },
                     onFailure = {
-                        context.getString(R.string.solina_backup_failed, it.message ?: "")
+                        context.getString(R.string.solina_backup_failed, solinaErrorText(context, it))
                     }
                 )
                 toast(result ?: "")
@@ -800,175 +554,178 @@ private fun CategoryDialog(
         }
     )
 
-    BaseDialog(onDismiss = onDismiss) {
-        Card(
-            shape = MaterialTheme.shapes.extraLarge,
-            modifier = Modifier.padding(8.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer
-            )
+    // Per-category actions are a long list, so they open in a bottom sheet:
+    // it grows with the content, is reachable one-handed and reads correctly
+    // in RTL, where a centred dialog pushes the buttons under the thumb.
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = Spacing.lg)
+                .padding(bottom = Spacing.xl)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md)
         ) {
-            Column(
-                modifier = Modifier
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Text(text = title, style = MaterialTheme.typography.titleLarge)
+
+            when (category) {
+                OverviewCategory.APPS -> {
+                    val s = stats
+                    Text(
+                        text = if (s != null) stringResource(
+                            R.string.solina_cat_apps_sub,
+                            s.appsCount,
+                            formatBytes(context, s.backupsTotalBytes)
+                        ) else stringResource(R.string.solina_unknown),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = stringResource(R.string.solina_cat_apps_hint),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Button(onClick = onOpenApps, modifier = Modifier.fillMaxWidth()) {
+                        Text(text = stringResource(R.string.solina_open_apps))
+                    }
+                }
+
+                OverviewCategory.MEDIA -> {
+                    val s = stats
+                    Text(
+                        text = if (s?.mediaCount != null && s.mediaBytes != null)
+                            stringResource(
+                                R.string.solina_cat_media_sub,
+                                s.mediaCount,
+                                formatBytes(context, s.mediaBytes)
+                            )
+                        else stringResource(R.string.solina_no_permission),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    mediaProgress?.let { (copied, total) ->
+                        Text(
+                            text = "$copied / $total",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        LinearProgressIndicator(
+                            progress = { if (total > 0) copied.toFloat() / total else 0f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Button(
+                        onClick = { runMediaBackup() },
+                        enabled = running == null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(text = stringResource(R.string.solina_backup_now))
+                    }
+                }
+
+                OverviewCategory.MESSAGES -> {
+                    val s = stats
+                    DialogItemRow(
+                        title = stringResource(R.string.solina_sms),
+                        subtitle = if (s?.smsCount != null) stringResource(
+                            R.string.solina_cat_messages_sub,
+                            s.smsCount,
+                            s.mmsCount ?: 0
+                        ) else stringResource(R.string.solina_no_permission),
+                        running = running == "special.smsmms.json",
+                        onBackup = { backupSpecial("special.smsmms.json") }
+                    )
+                    DialogItemRow(
+                        title = stringResource(R.string.solina_call_logs),
+                        subtitle = if (s?.callLogCount != null)
+                            pluralStringResource(
+                                R.plurals.solina_cat_system_sub,
+                                s.callLogCount,
+                                s.callLogCount,
+                            )
+                        else stringResource(R.string.solina_no_permission),
+                        running = running == "special.calllogs.json",
+                        onBackup = { backupSpecial("special.calllogs.json") }
+                    )
+                    Text(
+                        text = stringResource(R.string.solina_messages_hint),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+
+                OverviewCategory.CONTACTS -> {
+                    val s = stats
+                    Text(
+                        text = if (s?.contactsCount != null)
+                            stringResource(R.string.solina_cat_contacts_sub, s.contactsCount)
+                        else stringResource(R.string.solina_no_permission),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = stringResource(R.string.solina_contacts_hint),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Button(
+                        onClick = { runContactsBackup() },
+                        enabled = running == null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(text = stringResource(R.string.solina_backup_now))
+                    }
+                    OutlinedButton(
+                        onClick = { runContactsRestore() },
+                        enabled = running == null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(text = stringResource(R.string.solina_contacts_restore))
+                    }
+                }
+
+                OverviewCategory.SYSTEM -> {
+                    DialogItemRow(
+                        title = stringResource(R.string.solina_settings_snapshot),
+                        subtitle = stringResource(R.string.solina_snapshot_hint),
+                        running = running == "snapshot",
+                        onBackup = { runSystemSnapshot() }
+                    )
+                    val specials = stats?.systemSpecials ?: emptyList()
+                    specials.forEach { special ->
+                        DialogItemRow(
+                            title = special.label.trim(),
+                            subtitle = special.backupBytes?.let {
+                                formatBytes(context, it)
+                            } ?: stringResource(R.string.solina_unknown),
+                            running = running == special.packageName,
+                            needsRoot = special.needsRoot && !isRoot,
+                            onBackup = {
+                                backupSpecial(special.packageName)
+                            }
+                        )
+                    }
+                    if (specials.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.solina_no_system_specials),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+
+            result?.let {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Phosphor.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(Spacing.sm))
+                    Text(text = it, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.End)
             ) {
-                Text(text = title, style = MaterialTheme.typography.titleLarge)
-
-                when (category) {
-                    OverviewCategory.APPS -> {
-                        val s = stats
-                        Text(
-                            text = if (s != null) stringResource(
-                                R.string.solina_cat_apps_sub,
-                                s.appsCount,
-                                formatBytes(context, s.backupsTotalBytes)
-                            ) else stringResource(R.string.solina_unknown),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            text = stringResource(R.string.solina_cat_apps_hint),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Button(onClick = onOpenApps, modifier = Modifier.fillMaxWidth()) {
-                            Text(text = stringResource(R.string.solina_open_apps))
-                        }
-                    }
-
-                    OverviewCategory.MEDIA -> {
-                        val s = stats
-                        Text(
-                            text = if (s?.mediaCount != null && s.mediaBytes != null)
-                                stringResource(
-                                    R.string.solina_cat_media_sub,
-                                    s.mediaCount,
-                                    formatBytes(context, s.mediaBytes)
-                                )
-                            else stringResource(R.string.solina_no_permission),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        mediaProgress?.let { (copied, total) ->
-                            Text(
-                                text = "$copied / $total",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            LinearProgressIndicator(
-                                progress = { if (total > 0) copied.toFloat() / total else 0f },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        Button(
-                            onClick = { runMediaBackup() },
-                            enabled = running == null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(text = stringResource(R.string.solina_backup_now))
-                        }
-                    }
-
-                    OverviewCategory.MESSAGES -> {
-                        val s = stats
-                        DialogItemRow(
-                            title = stringResource(R.string.solina_sms),
-                            subtitle = if (s?.smsCount != null) stringResource(
-                                R.string.solina_cat_messages_sub,
-                                s.smsCount,
-                                s.mmsCount ?: 0
-                            ) else stringResource(R.string.solina_no_permission),
-                            running = running == "special.smsmms.json",
-                            onBackup = { backupSpecial("special.smsmms.json") }
-                        )
-                        DialogItemRow(
-                            title = stringResource(R.string.solina_call_logs),
-                            subtitle = if (s?.callLogCount != null)
-                                stringResource(R.string.solina_cat_system_sub, s.callLogCount)
-                            else stringResource(R.string.solina_no_permission),
-                            running = running == "special.calllogs.json",
-                            onBackup = { backupSpecial("special.calllogs.json") }
-                        )
-                        Text(
-                            text = stringResource(R.string.solina_messages_hint),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-
-                    OverviewCategory.CONTACTS -> {
-                        val s = stats
-                        Text(
-                            text = if (s?.contactsCount != null)
-                                stringResource(R.string.solina_cat_contacts_sub, s.contactsCount)
-                            else stringResource(R.string.solina_no_permission),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            text = stringResource(R.string.solina_contacts_hint),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Button(
-                            onClick = { runContactsBackup() },
-                            enabled = running == null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(text = stringResource(R.string.solina_backup_now))
-                        }
-
-                        OutlinedButton(
-                            onClick = { runContactsRestore() },
-                            enabled = running == null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(text = stringResource(R.string.solina_contacts_restore))
-                        }
-                    }
-
-                    OverviewCategory.SYSTEM -> {
-                        DialogItemRow(
-                            title = stringResource(R.string.solina_settings_snapshot),
-                            subtitle = stringResource(R.string.solina_snapshot_hint),
-                            running = running == "snapshot",
-                            onBackup = { runSystemSnapshot() }
-                        )
-                        val specials = stats?.systemSpecials ?: emptyList()
-                        specials.forEach { special ->
-                            DialogItemRow(
-                                title = special.label.trim(),
-                                subtitle = special.backupBytes?.let {
-                                    formatBytes(context, it)
-                                } ?: stringResource(R.string.solina_unknown),
-                                running = running == special.packageName,
-                                needsRoot = special.needsRoot && !isRoot,
-                                onBackup = {
-                                    backupSpecial(special.packageName)
-                                }
-                            )
-                        }
-                        if (specials.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.solina_no_system_specials),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                }
-
-                result?.let {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Phosphor.Info,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(text = it, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text(text = stringResource(R.string.dialogCancel))
-                }
+                Text(text = stringResource(R.string.dialogCancel))
             }
         }
     }
@@ -990,7 +747,7 @@ private fun DialogItemRow(
             Text(text = title, style = MaterialTheme.typography.titleMedium)
             Text(text = subtitle, style = MaterialTheme.typography.bodyMedium)
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(Spacing.sm))
         if (needsRoot) {
             Text(
                 text = stringResource(R.string.solina_needs_root),
@@ -1003,6 +760,261 @@ private fun DialogItemRow(
             FilledTonalButton(onClick = onBackup) {
                 Text(text = stringResource(R.string.solina_backup_now))
             }
+        }
+    }
+}
+
+
+/** What the smart backup sheet can back up in one run. */
+private enum class QuickTarget { APPS, MEDIA, MESSAGES, CONTACTS, SYSTEM }
+
+/**
+ * "Back up now" used to fire one generic confirmation for every app and
+ * nothing else. This sheet is the honest version: the user picks what goes
+ * into the backup, every row shows the estimated size, and each selected
+ * item really runs its engine.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickBackupSheet(
+    stats: CategoryStats?,
+    isRoot: Boolean,
+    onBackupApps: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current as NeoActivity
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var selected by remember {
+        mutableStateOf(
+            setOf(QuickTarget.APPS, QuickTarget.MEDIA, QuickTarget.MESSAGES, QuickTarget.CONTACTS)
+        )
+    }
+    var running by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var pendingMedia by remember { mutableStateOf(false) }
+
+    val mediaPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO
+        )
+    } else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+
+    fun hasMediaPermission() = mediaPermissions.any {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted -> if (granted.values.any { it }) pendingMedia = true }
+
+    fun runSelected() {
+        val targets = selected
+        if (targets.isEmpty() || running) return
+        if (QuickTarget.MEDIA in targets && !hasMediaPermission()) {
+            permissionLauncher.launch(mediaPermissions)
+            return
+        }
+        running = true
+        result = null
+        if (QuickTarget.APPS in targets) onBackupApps()
+        scope.launch {
+            var done = if (QuickTarget.APPS in targets) 1 else 0
+            var failure: String? = null
+            withContext(Dispatchers.IO) {
+                if (QuickTarget.MEDIA in targets) {
+                    copyMediaToBackup(context) { _, _ -> }.fold(
+                        onSuccess = { done++ },
+                        onFailure = { failure = solinaErrorText(context, it) }
+                    )
+                }
+                if (QuickTarget.CONTACTS in targets && failure == null) {
+                    exportContactsVCard(context).fold(
+                        onSuccess = { done++ },
+                        onFailure = { failure = solinaErrorText(context, it) }
+                    )
+                }
+                if (QuickTarget.SYSTEM in targets && failure == null) {
+                    writeSystemSnapshot(context).fold(
+                        onSuccess = { done++ },
+                        onFailure = { failure = solinaErrorText(context, it) }
+                    )
+                }
+            }
+            if (QuickTarget.MESSAGES in targets && failure == null) {
+                activity.startBatchAction(
+                    true,
+                    selectedPackageNames = listOf("special.smsmms.json"),
+                    selectedModes = listOf(altModeToMode(ALT_MODE_DATA, true))
+                )
+                done++
+            }
+            withContext(Dispatchers.Main) {
+                running = false
+                result = failure ?: context.getString(
+                    R.string.solina_quick_done,
+                    done,
+                    targets.size
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(pendingMedia) {
+        if (pendingMedia) {
+            pendingMedia = false
+            runSelected()
+        }
+    }
+
+    fun toggle(target: QuickTarget, checked: Boolean) {
+        selected = if (checked) selected + target else selected - target
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = Spacing.lg)
+                .padding(bottom = Spacing.xl)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+        ) {
+            Text(
+                text = stringResource(R.string.solina_quick_title),
+                style = MaterialTheme.typography.titleLarge
+            )
+            Text(
+                text = stringResource(R.string.solina_quick_hint),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Spacer(Modifier.height(Spacing.sm))
+
+            QuickTargetRow(
+                title = stringResource(R.string.solina_cat_apps),
+                detail = stats?.let {
+                    stringResource(
+                        R.string.solina_cat_apps_sub,
+                        it.appsCount,
+                        formatBytes(context, it.apkTotalBytes)
+                    )
+                } ?: stringResource(R.string.solina_unknown),
+                checked = QuickTarget.APPS in selected,
+                enabled = !running,
+                onCheckedChange = { toggle(QuickTarget.APPS, it) }
+            )
+            QuickTargetRow(
+                title = stringResource(R.string.solina_cat_media),
+                detail = stats?.let {
+                    if (it.mediaCount != null && it.mediaBytes != null)
+                        stringResource(
+                            R.string.solina_cat_media_sub,
+                            it.mediaCount,
+                            formatBytes(context, it.mediaBytes)
+                        )
+                    else stringResource(R.string.solina_no_permission)
+                } ?: stringResource(R.string.solina_unknown),
+                checked = QuickTarget.MEDIA in selected,
+                enabled = !running,
+                onCheckedChange = { toggle(QuickTarget.MEDIA, it) }
+            )
+            QuickTargetRow(
+                title = stringResource(R.string.solina_cat_messages),
+                detail = stats?.let {
+                    if (it.smsCount != null)
+                        stringResource(
+                            R.string.solina_cat_messages_sub,
+                            it.smsCount,
+                            it.mmsCount ?: 0
+                        )
+                    else stringResource(R.string.solina_no_permission)
+                } ?: stringResource(R.string.solina_unknown),
+                checked = QuickTarget.MESSAGES in selected,
+                enabled = !running,
+                onCheckedChange = { toggle(QuickTarget.MESSAGES, it) }
+            )
+            QuickTargetRow(
+                title = stringResource(R.string.solina_cat_contacts),
+                detail = stats?.let {
+                    if (it.contactsCount != null)
+                        stringResource(R.string.solina_cat_contacts_sub, it.contactsCount)
+                    else stringResource(R.string.solina_no_permission)
+                } ?: stringResource(R.string.solina_unknown),
+                checked = QuickTarget.CONTACTS in selected,
+                enabled = !running,
+                onCheckedChange = { toggle(QuickTarget.CONTACTS, it) }
+            )
+            QuickTargetRow(
+                title = stringResource(R.string.solina_cat_system),
+                detail = stats?.let {
+                    pluralStringResource(
+                        R.plurals.solina_cat_system_sub,
+                        it.systemSpecials.size + 1,
+                        it.systemSpecials.size + 1,
+                    )
+                } ?: stringResource(R.string.solina_unknown),
+                checked = QuickTarget.SYSTEM in selected,
+                enabled = !running,
+                onCheckedChange = { toggle(QuickTarget.SYSTEM, it) }
+            )
+
+            Spacer(Modifier.height(Spacing.md))
+            if (running) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            result?.let {
+                Text(text = it, style = MaterialTheme.typography.bodyMedium)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(text = stringResource(R.string.dialogCancel))
+                }
+                Spacer(Modifier.width(Spacing.sm))
+                Button(
+                    onClick = { runSelected() },
+                    enabled = !running && selected.isNotEmpty()
+                ) {
+                    Text(text = stringResource(R.string.solina_quick_start))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickTargetRow(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = onCheckedChange
+            )
+            .padding(vertical = Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        Spacer(Modifier.width(Spacing.md))
+        Column(Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            Text(text = detail, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

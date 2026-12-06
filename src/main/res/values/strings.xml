@@ -534,6 +534,7 @@
     <string name="color_orange">Orange</string>
     <string name="color_pink">Pink</string>
     <string name="color_red">Red</string>
+    <string name="color_brand_purple">Solina purple</string>
     <string name="intro_permission_usageaccess_warning">On Android 13 and later, apps installed from sources other than Play Store have restricted access to certain permissions. If you see a warning of restricted permission, follow these steps:\n1. From Settings → Apps open Neo Backup.\n2. Tap the three-dot menu in the top-right corner.\n3. Select Allow restricted settings and confirm with your PIN/fingerprint.\n4. Go back to this page and grant the usage access permission.</string>
     <string name="restore_password_override">Use another password</string>
     <string name="restore_password_override_summary">Only for this restore, instead of the one set in the settings</string>
@@ -557,6 +558,11 @@
     <string name="solina_backup_now">Back up now</string>
     <string name="solina_backup_done">Done: %1$s</string>
     <string name="solina_backup_failed">Backup failed: %1$s</string>
+    <string name="solina_error_no_location">Choose a backup location first.</string>
+    <string name="solina_error_permission">The storage permission is missing. Grant it and try again.</string>
+    <string name="solina_error_write">Could not write into the backup folder.</string>
+    <string name="solina_error_copy">Some files could not be copied.</string>
+    <string name="solina_error_generic">Something went wrong. Check the log and try again.</string>
     <string name="solina_last_backup">Last backup: %1$s</string>
     <string name="solina_never_backed_up">No backup yet</string>
     <string name="solina_mode_root">Root</string>
@@ -567,6 +573,7 @@
     <string name="solina_root_howto">No root access was detected on this device. App data cannot be backed up without root; APKs, messages, contacts, photos and videos still work. Root this device (Magisk / KernelSU / APatch) and reopen the app to enable app-data backup.</string>
     <string name="solina_storage">Backup storage</string>
     <string name="solina_storage_free">%1$s free of %2$s</string>
+    <string name="solina_storage_usage">%1$d%% used · %2$s free of %3$s</string>
     <string name="solina_storage_not_set">Backup location not set — tap to choose</string>
     <string name="solina_storage_choose">Choose storage</string>
     <string name="solina_storage_choose_hint">Pick the storage that will hold backups. The system folder picker opens at that storage; the folder you pick becomes the backup location.</string>
@@ -586,7 +593,10 @@
     <string name="solina_cat_contacts_sub">%1$d contacts</string>
     <string name="solina_contacts_hint">Contacts are exported as one vCard (.vcf) file into the backup folder, so they can be imported on any phone.</string>
     <string name="solina_cat_system">System</string>
-    <string name="solina_cat_system_sub">%1$d items</string>
+    <plurals name="solina_cat_system_sub">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
     <string name="solina_sms">SMS and MMS</string>
     <string name="solina_call_logs">Call logs</string>
     <string name="solina_settings_snapshot">Settings snapshot</string>
@@ -602,4 +612,13 @@
     <string name="solina_home_periodic_summary">Runs the Home engines once per day under battery-safe conditions</string>
     <string name="solina_export_encrypted">Encrypted (password-protected)</string>
     <string name="solina_verify_exports">Verify Solina export manifests</string>
+    <string name="nav_overview">Overview</string>
+    <string name="nav_apps">Apps</string>
+    <string name="solina_root_active_brief">Root access — app data can be backed up.</string>
+    <string name="solina_root_inactive_brief">No root — APKs, messages, contacts and media only.</string>
+    <string name="solina_root_why">Why?</string>
+    <string name="solina_quick_title">What to back up</string>
+    <string name="solina_quick_hint">Each selected item runs its own engine and is written into the backup location you chose. Apps run as a normal batch backup.</string>
+    <string name="solina_quick_start">Start backup</string>
+    <string name="solina_quick_done">Backup finished: %1$d of %2$d items</string>
 </resources>

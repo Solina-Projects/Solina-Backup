@@ -25,6 +25,7 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.koin)
     alias(libs.plugins.stability.analyzer)
+    alias(libs.plugins.roborazzi)
     alias(libs.plugins.gradle.toolchains) apply false
     //alias(libs.plugins.kotlin.scripting)
 }
@@ -117,9 +118,14 @@ android {
     testOptions {
         unitTests.all {
             it.useJUnitPlatform()
+            // Roborazzi draws its diff images with AWT: without headless mode a
+            // build machine with no X server fails to initialise the font manager.
+            it.systemProperty("java.awt.headless", "true")
         }
         unitTests {
             isReturnDefaultValues = true
+            // Robolectric needs the merged resources/manifest to render screens.
+            isIncludeAndroidResources = true
         }
     }
     dependenciesInfo {
@@ -169,6 +175,8 @@ dependencies {
     ksp(libs.room.compiler)
     implementation(libs.work.runtime)
     implementation(libs.serialization.json)
+    // Signed outbound webhooks; Svix handles retries, ordering and delivery logs
+    implementation(libs.svix.kotlin)
     implementation(libs.datastore.preferences)
     implementation(libs.lifecycle)
     implementation(libs.biometric)
@@ -213,6 +221,19 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit.platform)
+
+    // Unit tests run on the JUnit Platform, but Robolectric drives tests through
+    // a JUnit 4 runner: the vintage engine is what lets the two live together.
+    testImplementation(libs.junit4)
+    testImplementation(libs.junit.vintage)
+
+    // Screenshot tests (Robolectric + Roborazzi): record with
+    // ./gradlew recordRoborazziDebug, compare with ./gradlew verifyRoborazziDebug
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.test.core)
     androidTestImplementation(libs.test.runner)
     implementation(libs.test.rules)
     implementation(libs.test.ext)

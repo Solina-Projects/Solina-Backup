@@ -56,6 +56,7 @@ import com.machiav3lli.backup.manager.handler.ExportsHandler
 import com.machiav3lli.backup.manager.handler.LogsHandler
 import com.machiav3lli.backup.manager.handler.PGPHandler
 import com.machiav3lli.backup.manager.handler.ShellHandler
+import com.machiav3lli.backup.manager.handler.WebhookHandler
 import com.machiav3lli.backup.manager.handler.WorkHandler
 import com.machiav3lli.backup.manager.services.PackageUnInstalledReceiver
 import com.machiav3lli.backup.ui.activities.NeoActivity
@@ -658,6 +659,7 @@ val handlersModule = module {
     single { WorkManager.getInstance(get()) }
     single { WorkHandler(get(), get()) }
     single { ExportsHandler(get()) }
+    single { WebhookHandler() }
     single { get<Context>().getSystemService(Context.POWER_SERVICE) as PowerManager }
     singleOf(::PGPHandler)
 }
