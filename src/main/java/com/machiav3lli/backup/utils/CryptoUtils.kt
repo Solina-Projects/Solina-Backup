@@ -68,15 +68,45 @@ private const val DEFAULT_SECRET_KEY_FACTORY_ALGORITHM = "PBKDF2withHmacSHA256"
 const val CIPHER_ALGORITHM = "AES/GCM/NoPadding"
 val DEFAULT_IV = ByteArray(Cipher.getInstance(CIPHER_ALGORITHM).blockSize) { 0 }
 private const val DEFAULT_IV_BLOCK_SIZE = 32 // 256 bit
+
 // Legacy iteration count kept ONLY for decrypting backups created by
-// Neo Backup / older Solina builds. Never used for new encryptions.
-private const val LEGACY_ITERATION_COUNT = 2020
+// Neo Backup / older Solina builds. Archives written before the hardened KDF
+// have no `.kdf` marker next to them, so restores use these parameters for
+// them. Never used for new encryptions.
+const val LEGACY_KDF_ITERATIONS = 2020
 
 // Hardened iteration count (OWASP 2025 recommends 600k for PBKDF2-HmacSHA256;
 // 310k is the mobile-friendly middle ground). Raise together with KEY_LENGTH
 // when hardware allows.
 private const val ITERATION_COUNT = 310_000
 private const val KEY_LENGTH = 256
+
+/** Iterations recorded in `.kdf` markers for newly encrypted archives. */
+const val CURRENT_KDF_ITERATIONS = ITERATION_COUNT
+
+/** Suffix of the marker file that records an archive's KDF parameters. */
+const val KDF_MARKER_SUFFIX = ".kdf"
+
+private const val KDF_MARKER_ALGORITHM = "pbkdf2-hmac-sha256"
+
+/**
+ * Marker text written next to an encrypted archive, e.g.
+ * `pbkdf2-hmac-sha256:310000`. The archive name plus [KDF_MARKER_SUFFIX] is
+ * the file name of the marker.
+ */
+fun kdfMarkerText(iterations: Int = CURRENT_KDF_ITERATIONS): String =
+    "$KDF_MARKER_ALGORITHM:$iterations\n"
+
+/**
+ * Iteration count recorded by a `.kdf` marker. Null when the marker is
+ * missing, malformed or out of a sane range; callers then fall back to
+ * [LEGACY_KDF_ITERATIONS].
+ */
+fun parseKdfIterations(marker: String?): Int? =
+    marker?.trim()
+        ?.substringAfterLast(':')
+        ?.toIntOrNull()
+        ?.takeIf { it in 1_000..10_000_000 }
 
 @Throws(NoSuchAlgorithmException::class, InvalidKeySpecException::class)
 fun generateKeyFromPassword(
@@ -92,25 +122,6 @@ fun generateKeyFromPassword(
     return SecretKeySpec(keyBytes, cipherAlgorithm.split(File.separator).toTypedArray()[0])
 }
 
-/**
- * Key for decrypting legacy (Neo Backup compatible) backups created with the
- * old 2020-iteration PBKDF2 parameters. Never use for new encryptions.
- */
-fun generateLegacyKeyFromPassword(
-    password: String,
-    salt: ByteArray?,
-    keyFactoryAlgorithm: String? = DEFAULT_SECRET_KEY_FACTORY_ALGORITHM,
-    cipherAlgorithm: String = CIPHER_ALGORITHM
-): SecretKey = generateKeyFromPassword(
-    password, salt, LEGACY_ITERATION_COUNT, keyFactoryAlgorithm, cipherAlgorithm
-)
-
-/**
- * Thrown when a stream does not decrypt with the current KDF parameters and
- * the caller should retry with [generateLegacyKeyFromPassword].
- */
-class LegacyCryptoKeyMismatch : Exception("not decryptable with current KDF parameters")
-
 class CryptoSetupException(cause: Throwable? = null) : Exception(ENCRYPTION_SETUP_FAILED, cause)
 
 fun handleCryptoException(e: Throwable): Throwable {
@@ -122,9 +133,10 @@ fun handleCryptoException(e: Throwable): Throwable {
 fun OutputStream.encryptStream(
     password: String,
     salt: ByteArray?,
-    iv: ByteArray?
+    iv: ByteArray?,
+    iterations: Int = ITERATION_COUNT,
 ): CipherOutputStream = try {
-    val secret = generateKeyFromPassword(password, salt)
+    val secret = generateKeyFromPassword(password, salt, iterations)
     this.encryptStream(secret, iv)
 } catch (e: NoSuchAlgorithmException) {
     throw handleCryptoException(e)
@@ -156,9 +168,10 @@ fun OutputStream.encryptStream(
 fun InputStream.decryptStream(
     password: String,
     salt: ByteArray?,
-    iv: ByteArray?
+    iv: ByteArray?,
+    iterations: Int = ITERATION_COUNT,
 ): CipherInputStream = try {
-    val secret = generateKeyFromPassword(password, salt)
+    val secret = generateKeyFromPassword(password, salt, iterations)
     decryptStream(secret, iv)
 } catch (e: NoSuchAlgorithmException) {
     throw handleCryptoException(e)

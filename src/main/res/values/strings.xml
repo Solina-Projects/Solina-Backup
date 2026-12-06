@@ -612,6 +612,9 @@
     <string name="solina_home_periodic_summary">Runs the Home engines once per day under battery-safe conditions</string>
     <string name="solina_export_encrypted">Encrypted (password-protected)</string>
     <string name="solina_verify_exports">Verify Solina export manifests</string>
+    <string name="solina_verify_ok">Every exported file still matches its recorded checksum.</string>
+    <string name="solina_verify_failed">An exported file is missing or does not match its checksum.</string>
+    <string name="solina_contacts_restore_hint">Pick a .vcf, or an encrypted .enc export written with your backup password.</string>
     <string name="nav_overview">Overview</string>
     <string name="nav_apps">Apps</string>
     <string name="solina_root_active_brief">Root access — app data can be backed up.</string>

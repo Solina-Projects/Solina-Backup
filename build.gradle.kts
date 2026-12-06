@@ -114,6 +114,10 @@ android {
     }
     lint {
         checkReleaseBuilds = false
+        // The project carries a lot of pre-existing lint debt (translations of
+        // languages nobody maintains, legacy API usage). The baseline freezes
+        // exactly that debt, so CI fails only on issues introduced from now on.
+        baseline = file("lint-baseline.xml")
     }
     testOptions {
         unitTests.all {
@@ -230,6 +234,7 @@ dependencies {
     // Screenshot tests (Robolectric + Roborazzi): record with
     // ./gradlew recordRoborazziDebug, compare with ./gradlew verifyRoborazziDebug
     testImplementation(libs.robolectric)
+    testImplementation(libs.work.testing)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
     testImplementation(libs.compose.ui.test.junit4)

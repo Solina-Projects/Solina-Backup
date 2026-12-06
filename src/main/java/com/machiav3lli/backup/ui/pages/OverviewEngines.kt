@@ -572,6 +572,45 @@ fun exportContactsVCard(context: Context): Result<ExportResult> {
 
 data class ContactsImportResult(val imported: Int, val skipped: Int)
 
+/** One contact parsed out of a vCard 3.0 export. */
+internal data class ParsedVCard(
+    val name: String,
+    val phones: List<String>,
+    val emails: List<String>,
+)
+
+/**
+ * Parses the FN/N, TEL and EMAIL lines of a vCard 3.0 file. Pure (no Android
+ * provider, no I/O), so the import format is unit-testable on the JVM.
+ */
+internal fun parseVCards(text: String): List<ParsedVCard> {
+    fun esc(s: String) = s.replace("\\;", ";").replace("\\,", ",").replace("\\n", "\n")
+    val cards = mutableListOf<ParsedVCard>()
+    text.split("BEGIN:VCARD").forEach { block ->
+        if (block.isBlank()) return@forEach
+        var name = ""
+        val tels = mutableListOf<String>()
+        val emails = mutableListOf<String>()
+        for (raw in block.lines()) {
+            val line = raw.trim().trimEnd('\r')
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            val key = line.substringBefore(':')
+            val value = esc(line.substringAfter(':'))
+            when {
+                key.equals("FN", true) || key.startsWith("FN;", true) -> name = value
+                key.startsWith("N", true) && name.isEmpty() && !key.startsWith("NOTE", true) ->
+                    name = value.substringBefore(';')
+                key.startsWith("TEL", true) -> if (value.isNotBlank()) tels += value
+                key.startsWith("EMAIL", true) -> if (value.isNotBlank()) emails += value
+            }
+        }
+        if (name.isBlank() && tels.isEmpty() && emails.isEmpty()) return@forEach
+        cards += ParsedVCard(name, tels, emails)
+    }
+    return cards
+}
+
 /**
  * Parse a simple vCard 3.0 file (FN/N, TEL, EMAIL) and batch-insert contacts
  * via ContentProviderOperations. Needs READ_CONTACTS + WRITE_CONTACTS.
@@ -581,67 +620,85 @@ fun importContactsVCard(context: Context, vcfUri: Uri): Result<ContactsImportRes
         val text = context.contentResolver.openInputStream(vcfUri)
             ?.bufferedReader(Charsets.UTF_8)?.readText()
             ?: return Result.failure(IllegalStateException("cannot read vcf"))
+        val parsed = parseVCards(text)
+        val blocks = text.split("BEGIN:VCARD").count { it.isNotBlank() }
         val ops = mutableListOf<ContentProviderOperation>()
-        var imported = 0
-        var skipped = 0
-        fun esc(s: String) = s.replace("\\;", ";").replace("\\,", ",").replace("\\n", "\n")
-        text.split("BEGIN:VCARD").forEach { block ->
-            if (block.isBlank()) return@forEach
-            var name = ""
-            val tels = mutableListOf<String>()
-            val emails = mutableListOf<String>()
-            block.lines().forEach { raw ->
-                val line = raw.trim()
-                val colon = line.indexOf(':')
-                if (colon <= 0) return@forEach
-                val key = line.substringBefore(':')
-                val value = esc(line.substringAfter(':'))
-                when {
-                    key.equals("FN", true) || key.startsWith("FN;", true) -> name = value
-                    key.startsWith("N", true) && name.isEmpty() && !key.startsWith("NOTE", true) ->
-                        name = value.substringBefore(';')
-                    key.startsWith("TEL", true) -> if (value.isNotBlank()) tels += value
-                    key.startsWith("EMAIL", true) -> if (value.isNotBlank()) emails += value
-                }
-            }
-            if (name.isBlank() && tels.isEmpty() && emails.isEmpty()) {
-                skipped++
-                return@forEach
-            }
+        parsed.forEach { card ->
             val idx = ops.size
             ops += ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
                 .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
                 .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
                 .build()
-            if (name.isNotBlank()) ops += ContentProviderOperation
+            if (card.name.isNotBlank()) ops += ContentProviderOperation
                 .newInsert(ContactsContract.Data.CONTENT_URI)
                 .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, idx)
                 .withValue(ContactsContract.Data.MIMETYPE,
                     ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
-                .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name)
+                .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, card.name)
                 .build()
-            tels.forEach { tel -> ops += ContentProviderOperation
+            card.phones.forEach { tel -> ops += ContentProviderOperation
                 .newInsert(ContactsContract.Data.CONTENT_URI)
                 .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, idx)
                 .withValue(ContactsContract.Data.MIMETYPE,
                     ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
                 .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, tel)
                 .build() }
-            emails.forEach { mail -> ops += ContentProviderOperation
+            card.emails.forEach { mail -> ops += ContentProviderOperation
                 .newInsert(ContactsContract.Data.CONTENT_URI)
                 .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, idx)
                 .withValue(ContactsContract.Data.MIMETYPE,
                     ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE)
                 .withValue(ContactsContract.CommonDataKinds.Email.ADDRESS, mail)
                 .build() }
-            imported++
         }
         context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ArrayList(ops))
-        Result.success(ContactsImportResult(imported, skipped))
+        Result.success(ContactsImportResult(parsed.size, blocks - parsed.size))
     } catch (e: SecurityException) {
         Result.failure(e)
     } catch (e: Throwable) {
         Result.failure(e)
+    }
+}
+
+/** True when a picked document is an encrypted Solina export (`*.enc`). */
+private fun isEncryptedExport(context: Context, uri: Uri): Boolean {
+    val name = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null
+        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull() ?: uri.lastPathSegment
+    return name?.endsWith(".enc", ignoreCase = true) == true
+}
+
+/**
+ * Imports a picked contacts export. Contacts backups are encrypted in place
+ * when an encryption password is configured, so a picked `*.enc` file is
+ * decrypted with that password first (into the cache directory) and imported
+ * from there; the plain copy never outlives the import.
+ */
+fun importContactsFromPickedUri(
+    context: Context,
+    uri: Uri,
+): Result<ContactsImportResult> {
+    if (!isEncryptedExport(context, uri)) return importContactsVCard(context, uri)
+    val cacheDir = File(context.cacheDir, "solina-restore")
+    return try {
+        cacheDir.mkdirs()
+        val stamp = System.currentTimeMillis()
+        val encrypted = File(cacheDir, "picked-$stamp.enc")
+        val plain = File(cacheDir, "picked-$stamp.vcf")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            encrypted.outputStream().use { output -> input.copyTo(output) }
+        } ?: return Result.failure(IllegalStateException("cannot read export"))
+        if (!decryptExportFile(encrypted, plain))
+            return Result.failure(IllegalStateException("cannot decrypt export"))
+        importContactsVCard(context, Uri.fromFile(plain))
+    } catch (e: Throwable) {
+        Result.failure(e)
+    } finally {
+        runCatching { cacheDir.deleteRecursively() }
     }
 }
 //------------------------------------------------------------------------------------------ media

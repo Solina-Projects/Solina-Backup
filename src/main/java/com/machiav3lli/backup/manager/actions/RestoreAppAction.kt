@@ -58,7 +58,9 @@ import com.machiav3lli.backup.ui.pages.pref_restoreCache
 import com.machiav3lli.backup.ui.pages.pref_restoreKillApps
 import com.machiav3lli.backup.ui.pages.pref_restorePermissions
 import com.machiav3lli.backup.ui.pages.pref_restoreTarCmd
+import com.machiav3lli.backup.utils.BackupIntegrity
 import com.machiav3lli.backup.utils.CryptoSetupException
+import com.machiav3lli.backup.utils.LEGACY_KDF_ITERATIONS
 import com.machiav3lli.backup.utils.checkTarArchive
 import com.machiav3lli.backup.utils.copyDocumentToRootFile
 import com.machiav3lli.backup.utils.decryptStream
@@ -416,6 +418,19 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
         }
     }
 
+    /**
+     * KDF iterations the archive was encrypted with: the value its `.kdf`
+     * marker recorded, or the legacy 2020-iteration parameters for archives
+     * written before the hardened KDF (they have no marker).
+     */
+    private fun kdfIterationsFor(archive: StorageFile): Int {
+        val parent = archive.parent
+        val name = archive.name
+        val marked = if (parent != null && name != null)
+            BackupIntegrity.kdfIterations(parent, name) else null
+        return marked ?: LEGACY_KDF_ITERATIONS
+    }
+
     @Throws(RestoreFailedException::class, CryptoSetupException::class, IOException::class)
     protected fun openArchiveFile(
         archive: StorageFile,
@@ -434,7 +449,9 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
                 if (iv == null)
                     throw RestoreFailedException("IV vector could not be read from properties file, decryption impossible")
                 Timber.d("Decryption enabled (password overwritten for this restore)")
-                inputStream = inputStream.decryptStream(overridePassword, getCryptoSalt(), iv)
+                inputStream = inputStream.decryptStream(
+                    overridePassword, getCryptoSalt(), iv, kdfIterationsFor(archive)
+                )
             }
 
             isEncrypted && isPasswordEncryptionEnabled()
@@ -445,7 +462,9 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
                 if (iv == null)
                     throw RestoreFailedException("IV vector could not be read from properties file, decryption impossible")
                 Timber.d("Decryption enabled")
-                inputStream = inputStream.decryptStream(password, getCryptoSalt(), iv)
+                inputStream = inputStream.decryptStream(
+                    password, getCryptoSalt(), iv, kdfIterationsFor(archive)
+                )
             }
 
             isEncrypted && isPGPEncryptionEnabled()
@@ -491,6 +510,17 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
         // Check if the archive exists, uncompressTo can also throw FileNotFoundException
         if (!archive.exists()) {
             throw RestoreFailedException("Backup archive at $archive is missing")
+        }
+        // Solina: never unpack an archive over real data when it no longer
+        // matches the checksum recorded next to it at backup time.
+        val checksumDir = archive.parent
+        val archiveName = archive.name
+        if (checksumDir != null && archiveName != null) {
+            val hasSidecar = checksumDir.findFile("$archiveName.sha256") != null
+            if (hasSidecar && !BackupIntegrity.verifyArchive(checksumDir, archiveName))
+                throw RestoreFailedException(
+                    "Backup archive $archiveName does not match its recorded checksum"
+                )
         }
         var tempDir: RootFile? = null
         try {

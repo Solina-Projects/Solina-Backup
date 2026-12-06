@@ -211,6 +211,11 @@ open class BackupAppAction(context: Context, work: AppActionWork?, shell: ShellH
                 // sidecars) for the freshly written archives, so restores can
                 // detect corrupted backup files.
                 runCatching { BackupIntegrity.writeChecksumSidecars(backupInstanceDir) }
+                // Encrypted archives also record their KDF parameters, so a
+                // restore knows which PBKDF2 iteration count to use instead of
+                // guessing (archives without a marker are legacy ones).
+                if (isPasswordEncryptionEnabled())
+                    runCatching { BackupIntegrity.writeKdfMarkers(backupInstanceDir) }
                 backupBuilder.setSize(backupSize)
 
                 backup = backupBuilder.createBackup()

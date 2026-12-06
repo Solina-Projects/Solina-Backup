@@ -615,4 +615,7 @@
         <item quantity="one">%d بسته</item>
         <item quantity="other">%d بسته</item>
     </plurals>
+    <string name="solina_verify_ok">همهٔ فایل‌های صادرشده هنوز با checksum ثبت‌شده‌شان مطابقت دارند.</string>
+    <string name="solina_verify_failed">یک فایل صادرشده گم شده یا با checksum خود مطابقت ندارد.</string>
+    <string name="solina_contacts_restore_hint">یک فایل .vcf یا یک خروجی رمزگذاری‌شدهٔ .enc که با رمز پشتیبان‌گیری ساخته شده را انتخاب کنید.</string>
 </resources>

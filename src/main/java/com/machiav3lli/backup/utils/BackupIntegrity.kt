@@ -40,9 +40,16 @@ object BackupIntegrity {
         }.getOrNull()
     }
 
-    /** Archives created by the tar pipeline (compressed or not). */
-    fun isArchive(name: String): Boolean =
-        name.endsWith(".tar.gz") || name.endsWith(".tgz") || name.endsWith(".tar.zst") || name.endsWith(".tar")
+    /**
+     * Archives created by the tar pipeline (compressed or not), including the
+     * password-encrypted ones (`*.tar[.gz|.zst].enc`). Missing the `.enc`
+     * variant used to leave exactly those files without checksums.
+     */
+    fun isArchive(name: String): Boolean {
+        val base = name.removeSuffix(".enc")
+        return base.endsWith(".tar.gz") || base.endsWith(".tgz") ||
+            base.endsWith(".tar.zst") || base.endsWith(".tar")
+    }
 
     /**
      * Writes a ".sha256" sidecar for every archive in [backupDir] that does
@@ -63,6 +70,35 @@ object BackupIntegrity {
             }
         }
         return written
+    }
+
+    /**
+     * Writes a `.kdf` marker next to every archive in [backupDir] that has
+     * none, recording the PBKDF2 iteration count used to create it. Only call
+     * this for a directory whose archives are password-encrypted: an archive
+     * without a marker is treated as legacy (2020 iterations) on restore.
+     */
+    fun writeKdfMarkers(backupDir: StorageFile): Int {
+        var written = 0
+        runCatching {
+            backupDir.listFiles(useCache = false).forEach { archive ->
+                val name = archive.name ?: return@forEach
+                if (!isArchive(name)) return@forEach
+                if (backupDir.findFile("$name$KDF_MARKER_SUFFIX") != null) return@forEach
+                val marker = backupDir.createFile("$name$KDF_MARKER_SUFFIX", "text/plain")
+                if (marker.writeText(kdfMarkerText())) written++
+            }
+        }
+        return written
+    }
+
+    /**
+     * KDF iterations an archive was encrypted with. Null when the archive has
+     * no marker, i.e. it was created with the legacy parameter set.
+     */
+    fun kdfIterations(backupDir: StorageFile, archiveName: String): Int? {
+        val marker = backupDir.findFile("$archiveName$KDF_MARKER_SUFFIX") ?: return null
+        return parseKdfIterations(runCatching { marker.readText() }.getOrNull())
     }
 
     /** True when the archive still matches its recorded checksum. */

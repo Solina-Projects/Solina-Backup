@@ -469,14 +469,14 @@ private fun CategoryDialog(
         }
     }
 
-    // Contacts restore: pick a .vcf and batch-import it.
+    // Contacts restore: pick a .vcf (or an encrypted .enc export) and import it.
     val contactsRestorePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { vcfUri ->
         running = "restore-contacts"
         result = null
         scope.launch(Dispatchers.IO) {
-            val outcome = importContactsVCard(context, vcfUri)
+            val outcome = importContactsFromPickedUri(context, vcfUri)
             withContext(Dispatchers.Main) {
                 running = null
                 result = outcome.fold(
@@ -620,6 +620,29 @@ private fun CategoryDialog(
                     ) {
                         Text(text = stringResource(R.string.solina_backup_now))
                     }
+                    // The newest media manifest is written together with the
+                    // copies; re-hashing it proves the files still match.
+                    OutlinedButton(
+                        onClick = {
+                            running = "verify-media"
+                            result = null
+                            scope.launch(Dispatchers.IO) {
+                                val verified = verifyLatestMediaManifest()
+                                withContext(Dispatchers.Main) {
+                                    running = null
+                                    result = context.getString(
+                                        if (verified) R.string.solina_verify_ok
+                                        else R.string.solina_verify_failed
+                                    )
+                                    toast(result ?: "")
+                                }
+                            }
+                        },
+                        enabled = running == null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(text = stringResource(R.string.solina_verify_exports))
+                    }
                 }
 
                 OverviewCategory.MESSAGES -> {
@@ -678,6 +701,10 @@ private fun CategoryDialog(
                     ) {
                         Text(text = stringResource(R.string.solina_contacts_restore))
                     }
+                    Text(
+                        text = stringResource(R.string.solina_contacts_restore_hint),
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
 
                 OverviewCategory.SYSTEM -> {
