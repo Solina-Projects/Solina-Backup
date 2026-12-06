@@ -507,13 +507,6 @@ fun OverviewPage(
             }
         }
 
-        OutlinedButton(
-            onClick = { openPage(NavItem.AppManagement) },
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            shape = MaterialTheme.shapes.large
-        ) {
-            Text(text = stringResource(R.string.solina_open_apps))
-        }
     }
 
     // ---- dialogs ----
