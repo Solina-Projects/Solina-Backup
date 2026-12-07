@@ -34,6 +34,7 @@ import com.machiav3lli.backup.data.entity.NeoTheme
 import com.machiav3lli.backup.data.entity.SortFilterModel
 import com.machiav3lli.backup.encryptionModes
 import com.machiav3lli.backup.manager.handler.PGPHandler
+import com.machiav3lli.backup.manager.tasks.SolinaHomeWorker
 import com.machiav3lli.backup.possibleMainFilters
 import com.machiav3lli.backup.ui.compose.component.StringEditPreference
 import com.machiav3lli.backup.ui.compose.component.StringPreference
@@ -78,7 +79,6 @@ import com.machiav3lli.backup.utils.backupDirConfigured
 import com.machiav3lli.backup.utils.backupFolderExists
 import com.machiav3lli.backup.utils.defaultFromJson
 import com.machiav3lli.backup.utils.defaultToJson
-import com.machiav3lli.backup.utils.extensions.Android
 import com.machiav3lli.backup.utils.extensions.combine
 import com.machiav3lli.backup.utils.getLanguageList
 import com.machiav3lli.backup.utils.recreateActivities
@@ -330,8 +330,9 @@ class NeoPrefs private constructor(val context: Context) : KoinComponent {
     val neoTheme = PrefTheme(
         titleId = R.string.prefs_theme,
         icon = Phosphor.Swatches,
-        defaultValue = if (Android.minSDK(31)) NeoTheme.DynamicSystem
-        else NeoTheme.SystemBlack,
+        // Solina has its own identity: purple brand theme by default,
+        // dynamic (wallpaper) colours stay an opt-in choice.
+        defaultValue = NeoTheme.Solina,
         onChanged = { MainScope().launch { onThemeChanged() } },
         dataStore = dataStore,
         dataStoreKey = UserPrefKey.NEO_THEME,
@@ -635,6 +636,30 @@ class NeoPrefs private constructor(val context: Context) : KoinComponent {
         titleId = R.string.prefs_enablestoragecheck,
         summaryId = R.string.prefs_enablestoragecheck_summary,
         icon = Phosphor.FloppyDisk,
+    )
+
+    /**
+     * Opt-in: let [SolinaHomeWorker] run the Home engines (media, contacts,
+     * system snapshot) once per day. Off by default, because copying every
+     * photo and video daily is a lot of I/O to opt a user into silently.
+     */
+    val homePeriodicBackup = PrefBoolean(
+        dataStore = dataStore,
+        dataStoreKey = ServicePrefKey.HOME_PERIODIC_BACKUP,
+        defaultValue = false,
+        titleId = R.string.solina_home_periodic_title,
+        summaryId = R.string.solina_home_periodic_summary,
+        icon = Phosphor.ClockCounterClockwise,
+        onChanged = {
+            // WorkManager can be unavailable (e.g. during shutdown) or reject
+            // the request; that must not crash the preference write.
+            runCatching {
+                if ((it as PrefBoolean).value) SolinaHomeWorker.enqueueDaily()
+                else SolinaHomeWorker.cancel()
+            }.onFailure { e ->
+                Timber.w(e, "Could not update the daily Home backup schedule")
+            }
+        },
     )
 
     val compressionType = PrefList(

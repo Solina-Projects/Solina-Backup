@@ -15,6 +15,10 @@ package com.machiav3lli.backup
 
 import java.io.File
 import java.io.FileInputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
@@ -77,28 +81,82 @@ object SolinaFallback {
     private const val NONCE_LEN = 12
     private const val TAG_BITS = 128
 
+    //----------------------------------------------------------------------------------- AES-GCM
+
+    // Chunked format (must stay byte-identical with the Rust engine):
+    // magic "SLIN1" || per chunk: nonce(12) || len u32 BE || ct+tag.
+    // Nonces are base_nonce XOR counter_be64; legacy single-shot files
+    // (nonce || ct+tag, no magic) are still decrypted.
+    private const val CHUNK_MAGIC = "SLIN1"
+    private const val CHUNK_SIZE = 1024 * 1024
+
+    private fun chunkNonce(base: ByteArray, counter: Long): ByteArray {
+        val out = base.copyOf()
+        for (i in 0 until 8) {
+            out[4 + i] = (out[4 + i].toInt() xor ((counter ushr ((7 - i) * 8)).toInt() and 0xFF)).toByte()
+        }
+        return out
+    }
+
     fun aesEncryptFile(input: File, output: File, keyHex: String): Boolean = runCatching {
         val key = SecretKeySpec(unhex(keyHex), "AES")
-        val nonce = ByteArray(NONCE_LEN).also { SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, nonce))
-        val ciphertext = cipher.doFinal(input.readBytes())
-        FileOutputStream(output).use { it.write(nonce); it.write(ciphertext) }
+        val baseNonce = ByteArray(NONCE_LEN).also { SecureRandom().nextBytes(it) }
+        DataOutputStream(BufferedOutputStream(FileOutputStream(output))).use { out ->
+            out.write(CHUNK_MAGIC.toByteArray(Charsets.US_ASCII))
+            FileInputStream(input).use { fin ->
+                var counter = 0L
+                val buf = ByteArray(CHUNK_SIZE)
+                while (true) {
+                    val n = fin.read(buf)
+                    if (n <= 0) break
+                    val nonce = chunkNonce(baseNonce, counter)
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, nonce))
+                    val ct = cipher.doFinal(buf, 0, n)
+                    out.write(nonce)
+                    out.writeInt(ct.size)
+                    out.write(ct)
+                    counter++
+                }
+            }
+        }
         true
     }.getOrDefault(false)
 
     fun aesDecryptFile(input: File, output: File, keyHex: String): Boolean = runCatching {
-        val data = input.readBytes()
-        require(data.size > NONCE_LEN + 16) { "file too short" }
         val key = SecretKeySpec(unhex(keyHex), "AES")
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.DECRYPT_MODE, key,
-            GCMParameterSpec(TAG_BITS, data, 0, NONCE_LEN)
-        )
-        val plaintext = cipher.doFinal(data, NONCE_LEN, data.size - NONCE_LEN)
-        output.writeBytes(plaintext)
-        true
+        DataInputStream(BufferedInputStream(FileInputStream(input))).use { din ->
+            val head = ByteArray(5)
+            var headLen = 0
+            while (headLen < 5) {
+                val n = din.read(head, headLen, 5 - headLen)
+                if (n <= 0) break
+                headLen += n
+            }
+            val isChunked = headLen >= 5 && String(head, 0, 5, Charsets.US_ASCII) == CHUNK_MAGIC
+            if (!isChunked) {
+                // Legacy single-shot: nonce(12) || ciphertext+tag.
+                val raw = head.copyOfRange(0, headLen) + din.readBytes()
+                require(raw.size > NONCE_LEN + 16) { "file too short" }
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, raw, 0, NONCE_LEN))
+                output.writeBytes(cipher.doFinal(raw, NONCE_LEN, raw.size - NONCE_LEN))
+                return@runCatching true
+            }
+            // Chunked stream.
+            while (true) {
+                val nonce = ByteArray(NONCE_LEN)
+                if (din.read(nonce) != NONCE_LEN) break
+                val len = din.readInt()
+                require(len in 16..CHUNK_SIZE + 16) { "chunk length out of range" }
+                val ct = ByteArray(len)
+                din.readFully(ct)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, nonce))
+                output.appendBytes(cipher.doFinal(ct))
+            }
+            true
+        }
     }.getOrDefault(false)
 
     //--------------------------------------------------------------------------------------- ZIP

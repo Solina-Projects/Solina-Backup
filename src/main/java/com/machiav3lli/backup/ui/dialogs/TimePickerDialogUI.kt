@@ -32,6 +32,7 @@ import androidx.compose.material3.TimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -45,11 +46,15 @@ fun TimePickerDialogUI(
     openDialogCustom: MutableState<Boolean>,
     onSave: (hour: Int, minute: Int) -> Unit,
 ) {
+    // The dialog surface (BaseDialog) already paints the container: a Card
+    // here drew a second panel inside it, visible as a lighter inset frame.
     Card(
         shape = MaterialTheme.shapes.extraLarge,
-        modifier = Modifier.padding(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(8.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {

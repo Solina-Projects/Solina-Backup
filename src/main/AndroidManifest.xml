@@ -152,7 +152,7 @@
 
         <receiver
             android:name=".manager.services.CommandReceiver"
-            android:exported="true" />
+            android:exported="false" />
 
         <receiver android:name=".manager.services.ScheduleReceiver" />
 

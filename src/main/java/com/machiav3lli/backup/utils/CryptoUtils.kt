@@ -18,9 +18,13 @@
 package com.machiav3lli.backup.utils
 
 import timber.log.Timber
+import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.SequenceInputStream
 import java.nio.charset.StandardCharsets
 import java.security.InvalidAlgorithmParameterException
 import java.security.InvalidKeyException
@@ -68,18 +72,129 @@ private const val DEFAULT_SECRET_KEY_FACTORY_ALGORITHM = "PBKDF2withHmacSHA256"
 const val CIPHER_ALGORITHM = "AES/GCM/NoPadding"
 val DEFAULT_IV = ByteArray(Cipher.getInstance(CIPHER_ALGORITHM).blockSize) { 0 }
 private const val DEFAULT_IV_BLOCK_SIZE = 32 // 256 bit
-private const val ITERATION_COUNT = 2020
+
+// Legacy iteration count kept ONLY for decrypting backups created by
+// Neo Backup / older Solina builds. Archives written before the hardened KDF
+// have no `.kdf` marker next to them, so restores use these parameters for
+// them. Never used for new encryptions.
+const val LEGACY_KDF_ITERATIONS = 2020
+
+// Hardened iteration count (OWASP 2025 recommends 600k for PBKDF2-HmacSHA256;
+// 310k is the mobile-friendly middle ground). Raise together with KEY_LENGTH
+// when hardware allows.
+private const val ITERATION_COUNT = 310_000
 private const val KEY_LENGTH = 256
+
+/** Iterations recorded in `.kdf` markers for newly encrypted archives. */
+const val CURRENT_KDF_ITERATIONS = ITERATION_COUNT
+
+/** Suffix of the marker file that records an archive's KDF parameters. */
+const val KDF_MARKER_SUFFIX = ".kdf"
+
+private const val KDF_MARKER_ALGORITHM = "pbkdf2-hmac-sha256"
+
+/**
+ * Marker text written next to an encrypted archive, e.g.
+ * `pbkdf2-hmac-sha256:310000`. The archive name plus [KDF_MARKER_SUFFIX] is
+ * the file name of the marker.
+ */
+fun kdfMarkerText(iterations: Int = CURRENT_KDF_ITERATIONS): String =
+    "$KDF_MARKER_ALGORITHM:$iterations\n"
+
+/**
+ * Iteration count recorded by a `.kdf` marker. Null when the marker is
+ * missing, malformed or out of a sane range; callers then fall back to
+ * [LEGACY_KDF_ITERATIONS].
+ */
+fun parseKdfIterations(marker: String?): Int? =
+    marker?.trim()
+        ?.substringAfterLast(':')
+        ?.toIntOrNull()
+        ?.takeIf { it in 1_000..10_000_000 }
+
+/**
+ * Magic prefix of the plaintext KDF header written in front of the ciphertext
+ * of password-encrypted archives, e.g. `SOLINAKDF1:310000\n`.
+ *
+ * The header makes an archive self-describing: a restore always knows the
+ * PBKDF2 parameters, so a failed `.kdf` marker write can never lead to a new
+ * archive being opened with the legacy key. Archives written before the
+ * header start directly with the GCM ciphertext; ciphertext beginning with
+ * these ASCII bytes is practically impossible, and a malformed header is
+ * ignored (the payload is passed through untouched).
+ */
+const val KDF_HEADER_MAGIC = "SOLINAKDF1:"
+
+/** Upper bound for a header line; anything longer is not treated as one. */
+private const val KDF_HEADER_MAX_LENGTH = 48
+
+/** The archive header for [iterations], terminated by a newline. */
+fun kdfHeaderText(iterations: Int = CURRENT_KDF_ITERATIONS): String =
+    "$KDF_HEADER_MAGIC$iterations\n"
+
+/**
+ * Iteration count a restore has to decrypt an archive's payload with: the
+ * value recorded by the archive's own header, then the one from its `.kdf`
+ * marker, and only then the legacy parameters. Precedence lives here so it is
+ * unit tested instead of only inline in the restore action.
+ */
+fun resolveKdfIterations(headerIterations: Int?, markerIterations: Int?): Int =
+    headerIterations ?: markerIterations ?: LEGACY_KDF_ITERATIONS
+
+/**
+ * An encrypted archive's self-describing header, split off from its payload.
+ * [iterations] is null for archives without a (readable) header, which are
+ * legacy archives; [stream] then still yields the complete payload.
+ */
+class EncryptedArchiveHeader(val iterations: Int?, val stream: InputStream) {
+    val hasKdfHeader: Boolean get() = iterations != null
+}
+
+/**
+ * Reads and strips the plaintext KDF header from an encrypted archive.
+ * The returned stream starts at the first payload byte for both legacy and
+ * current archives, so the caller can decrypt it with [iterations] (or the
+ * legacy parameters when there is none).
+ */
+fun InputStream.readEncryptedHeader(): EncryptedArchiveHeader {
+    val magic = KDF_HEADER_MAGIC.toByteArray(StandardCharsets.UTF_8)
+    val buffered = if (this is BufferedInputStream) this else BufferedInputStream(this)
+    val head = ByteArray(magic.size + KDF_HEADER_MAX_LENGTH)
+    buffered.mark(head.size)
+    var read = 0
+    try {
+        while (read < head.size) {
+            val n = buffered.read(head, read, head.size - read)
+            if (n <= 0) break
+            read += n
+        }
+    } catch (_: IOException) {
+        // Keep the payload as it is; reading it later reports the real error.
+    }
+    if (read > magic.size && head.copyOfRange(0, magic.size).contentEquals(magic)) {
+        val lineEnd = (magic.size until read).firstOrNull { head[it] == '\n'.code.toByte() }
+        if (lineEnd != null) {
+            val iterations = parseKdfIterations(String(head, 0, lineEnd, StandardCharsets.UTF_8))
+            if (iterations != null) {
+                val payload = ByteArrayInputStream(head, lineEnd + 1, read - lineEnd - 1)
+                return EncryptedArchiveHeader(iterations, SequenceInputStream(payload, buffered))
+            }
+        }
+    }
+    buffered.reset()
+    return EncryptedArchiveHeader(null, buffered)
+}
 
 @Throws(NoSuchAlgorithmException::class, InvalidKeySpecException::class)
 fun generateKeyFromPassword(
     password: String,
     salt: ByteArray?,
+    iterations: Int = ITERATION_COUNT,
     keyFactoryAlgorithm: String? = DEFAULT_SECRET_KEY_FACTORY_ALGORITHM,
     cipherAlgorithm: String = CIPHER_ALGORITHM
 ): SecretKey {
     val factory = SecretKeyFactory.getInstance(keyFactoryAlgorithm)
-    val spec: KeySpec = PBEKeySpec(password.toCharArray(), salt, ITERATION_COUNT, KEY_LENGTH)
+    val spec: KeySpec = PBEKeySpec(password.toCharArray(), salt, iterations, KEY_LENGTH)
     val keyBytes = factory.generateSecret(spec).encoded
     return SecretKeySpec(keyBytes, cipherAlgorithm.split(File.separator).toTypedArray()[0])
 }
@@ -95,9 +210,10 @@ fun handleCryptoException(e: Throwable): Throwable {
 fun OutputStream.encryptStream(
     password: String,
     salt: ByteArray?,
-    iv: ByteArray?
+    iv: ByteArray?,
+    iterations: Int = ITERATION_COUNT,
 ): CipherOutputStream = try {
-    val secret = generateKeyFromPassword(password, salt)
+    val secret = generateKeyFromPassword(password, salt, iterations)
     this.encryptStream(secret, iv)
 } catch (e: NoSuchAlgorithmException) {
     throw handleCryptoException(e)
@@ -129,9 +245,10 @@ fun OutputStream.encryptStream(
 fun InputStream.decryptStream(
     password: String,
     salt: ByteArray?,
-    iv: ByteArray?
+    iv: ByteArray?,
+    iterations: Int = ITERATION_COUNT,
 ): CipherInputStream = try {
-    val secret = generateKeyFromPassword(password, salt)
+    val secret = generateKeyFromPassword(password, salt, iterations)
     decryptStream(secret, iv)
 } catch (e: NoSuchAlgorithmException) {
     throw handleCryptoException(e)

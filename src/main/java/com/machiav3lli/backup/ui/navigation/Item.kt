@@ -36,14 +36,14 @@ sealed class NavItem(
     val content: @Composable () -> Unit = {}
 ) {
     data object Home :
-        NavItem(R.string.home, Phosphor.House, "home", {
+        NavItem(R.string.nav_overview, Phosphor.House, "home", {
             OverviewPage()
         })
 
     // The old Home page (Neo's app list) is now "App Management"; Home is
     // the new overview and links here both ways.
     data object AppManagement :
-        NavItem(R.string.app_management, Phosphor.List, "app_management", {
+        NavItem(R.string.nav_apps, Phosphor.List, "app_management", {
             HomePage()
         })
 

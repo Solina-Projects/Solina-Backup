@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
@@ -104,6 +105,7 @@ import com.machiav3lli.backup.ui.compose.icons.phosphor.ProhibitInset
 import com.machiav3lli.backup.ui.compose.icons.phosphor.TrashSimple
 import com.machiav3lli.backup.ui.compose.icons.phosphor.Warning
 import com.machiav3lli.backup.ui.compose.icons.phosphor.X
+import com.machiav3lli.backup.ui.compose.theme.Spacing
 import com.machiav3lli.backup.ui.compose.show
 import com.machiav3lli.backup.ui.dialogs.ActionsDialogUI
 import com.machiav3lli.backup.ui.dialogs.BackupDialogUI
@@ -137,7 +139,6 @@ fun AppPage(
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarVisible = snackbarText.isNotEmpty()
     val coroutineScope = rememberCoroutineScope()
-    val columns = 4
 
     LaunchedEffect(packageName) {
         viewModel.setApp(packageName)
@@ -164,47 +165,68 @@ fun AppPage(
             contentColor = MaterialTheme.colorScheme.onSurface,
             topBar = {
                 Column(
-                    modifier = Modifier.padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(top = Spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm)
                 ) {
-                    Row(
+                    Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PackageIcon(
-                            imageData = pkg.iconData,
-                            isSpecial = pkg.isSpecial,
-                            isSystem = pkg.isSystem,
+                            .padding(horizontal = Spacing.md),
+                        shape = MaterialTheme.shapes.extraLarge,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         )
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .padding(Spacing.md),
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PackageIcon(
+                                    imageData = pkg.iconData,
+                                    isSpecial = pkg.isSpecial,
+                                    isSystem = pkg.isSystem,
+                                )
 
-                        Column(
-                            modifier = Modifier
-                                .wrapContentHeight()
-                                .weight(1f),
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = pkg.packageLabel,
-                                overflow = TextOverflow.Ellipsis,
-                                maxLines = 1,
-                                style = MaterialTheme.typography.titleMedium
+                                Column(
+                                    modifier = Modifier
+                                        .wrapContentHeight()
+                                        .weight(1f),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = pkg.packageLabel,
+                                        overflow = TextOverflow.Ellipsis,
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.titleLarge
+                                    )
+                                    Text(
+                                        text = pkg.packageName,
+                                        overflow = TextOverflow.Ellipsis,
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                RoundButton(
+                                    icon = Phosphor.X,
+                                    description = stringResource(R.string.dialogCancel)
+                                ) {
+                                    onDismiss()
+                                }
+                            }
+                            InfoChipsBlock(
+                                list = pkg.infoChips(),
+                                modifier = Modifier.padding(
+                                    start = Spacing.md,
+                                    end = Spacing.md,
+                                    bottom = Spacing.md
+                                )
                             )
-                            Text(
-                                text = pkg.packageName,
-                                overflow = TextOverflow.Ellipsis,
-                                maxLines = 1,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                        RoundButton(
-                            icon = Phosphor.X,
-                            description = stringResource(R.string.dialogCancel)
-                        ) {
-                            onDismiss()
                         }
                     }
                     AnimatedVisibility(visible = snackbarVisible) { // TODO move to MainActivity
@@ -216,7 +238,6 @@ fun AppPage(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    InfoChipsBlock(list = pkg.infoChips())
                     if (snackbarVisible)
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
@@ -236,10 +257,10 @@ fun AppPage(
                 modifier = Modifier
                     .padding(paddingValues)
                     .fillMaxSize(),
-                columns = GridCells.Fixed(columns),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(8.dp)
+                columns = GridCells.Adaptive(minSize = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                contentPadding = PaddingValues(Spacing.md)
             ) {
                 if (launchIntent != null) item {
                     AnimatedVisibility(visible = true) {
@@ -319,7 +340,7 @@ fun AppPage(
                     }
                 }
                 if (pkg.isInstalled && !pkg.isSpecial) item(
-                    span = { GridItemSpan(columns) }
+                    span = { GridItemSpan(maxLineSpan) }
                 ) {
                     TitleText(textId = R.string.title_app_management)
                 }
@@ -385,7 +406,7 @@ fun AppPage(
                         )
                     }
                 }
-                item(span = { GridItemSpan(columns) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -407,7 +428,7 @@ fun AppPage(
                         )
                     }
                 }
-                item(span = { GridItemSpan(columns) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -440,10 +461,10 @@ fun AppPage(
                         }
                     }
                 }
-                item(span = { GridItemSpan(columns) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     TitleText(textId = R.string.title_backup_management)
                 }
-                if (pkg.isInstalled || pkg.isSpecial) item(span = { GridItemSpan(2) }) {
+                if (pkg.isInstalled || pkg.isSpecial) item(span = { GridItemSpan((maxLineSpan / 2).coerceAtLeast(1)) }) {
                     AnimatedVisibility(visible = pkg.isInstalled || pkg.isSpecial) {
                         IconTextButton(
                             icon = Phosphor.ArchiveTray,
@@ -484,7 +505,7 @@ fun AppPage(
                         }
                     }
                 }
-                item(span = { GridItemSpan(columns) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TitleText(textId = R.string.stats_backups)
                         if (pref_numBackupRevisions.value > 0) Text(
@@ -499,7 +520,7 @@ fun AppPage(
                 }
                 this.items(
                     items = pkg.backupsNewestFirst,
-                    span = { GridItemSpan(columns) }) {
+                    span = { GridItemSpan(maxLineSpan) }) {
                     BackupItem(
                         it,
                         onRestore = { item ->

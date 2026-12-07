@@ -285,7 +285,10 @@ class PrefTheme(
 ) {
     override fun decode(preferences: Preferences): NeoTheme? =
         (preferences[dataStoreKey as Preferences.Key<String>])
-            ?.let { Json.decodeFromString<NeoTheme>(it) }
+            // A saved theme that this build cannot read (an older/unknown
+            // schema, or a downgrade after a newer theme was stored) must
+            // fall back to the default instead of throwing inside the flow.
+            ?.let { runCatching { Json.decodeFromString<NeoTheme>(it) }.getOrNull() }
 
     override fun MutablePreferences.encode(value: NeoTheme) {
         set(dataStoreKey as Preferences.Key<String>, Json.encodeToString(value))

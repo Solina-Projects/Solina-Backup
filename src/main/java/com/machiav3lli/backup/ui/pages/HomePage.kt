@@ -85,6 +85,7 @@ import com.machiav3lli.backup.utils.altModeToMode
 import com.machiav3lli.backup.utils.extensions.IconCache
 import com.machiav3lli.backup.utils.extensions.koinNeoViewModel
 import com.machiav3lli.backup.viewmodels.HomeVM
+import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.launch
 
@@ -159,143 +160,112 @@ fun HomePage(
         }
     }
 
+    // Back leaves the app from a top-level tab, exactly like MainPage does.
+    // (moveTaskToBack here used to make Back behave differently per tab.)
     BackHandler {
-        mActivity.moveTaskToBack(true)
+        mActivity.finishAffinity()
     }
 
     NavigableListDetailPaneScaffold(
         navigator = paneNavigator,
         listPane = {
             AnimatedPane {
-                Scaffold(
-                    containerColor = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                    topBar = {
-                        Column {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                ActionChip(
-                                    modifier = Modifier.weight(1f),
-                                    icon = Phosphor.Prohibit,
-                                    text = stringResource(id = R.string.sched_blocklist),
-                                    positive = false,
-                                    fullWidth = true,
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AppsContent(
+                        packages = mainState.filteredPackages,
+                        selected = { mainState.selection.contains(it) },
+                        onClick = onPackageClick,
+                        onLongClick = onPackageLongClick,
+                        onOpenBlocklist = { openBlocklist.value = true },
+                        onOpenSortFilter = {
+                            mActivity.navigateSortFilterSheet(NavItem.AppManagement)
+                        },
+                        floatingActionButton = {
+                            if (mainState.selection.isNotEmpty() || updaterVisible || menuButtonAlwaysVisible) {
+                                Row(
+                                    modifier = Modifier.padding(start = 28.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    openBlocklist.value = true
-                                }
-                                ActionChip(
-                                    modifier = Modifier.weight(1f),
-                                    icon = Phosphor.FunnelSimple,
-                                    text = stringResource(id = R.string.sort_filter),
-                                    positive = true,
-                                    fullWidth = true,
-                                ) {
-                                    mActivity.navigateSortFilterSheet(NavItem.AppManagement)
-                                }
-                            }
-                            HorizontalDivider(
-                                thickness = 2.dp,
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                            )
-                        }
-                    },
-                    floatingActionButton = {
-                        if (mainState.selection.isNotEmpty() || updaterVisible || menuButtonAlwaysVisible) {
-                            Row(
-                                modifier = Modifier.padding(start = 28.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                if (updaterVisible) {
-                                    ExpandingFadingCard(
-                                        expanded = updaterExpanded,
-                                        expandedView = {
-                                            Column {
-                                                Row(
-                                                    modifier = Modifier.padding(4.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(
-                                                        8.dp
-                                                    )
-                                                ) {
-                                                    ActionButton(
-                                                        text = stringResource(id = R.string.backup_all_updated),
-                                                        icon = Phosphor.ArchiveTray,
-                                                        modifier = Modifier.weight(1f),
-                                                        coloring = ColoringState.Positive,
+                                    if (updaterVisible) {
+                                        ExpandingFadingCard(
+                                            expanded = updaterExpanded,
+                                            expandedView = {
+                                                Column {
+                                                    Row(
+                                                        modifier = Modifier.padding(4.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(
+                                                            8.dp
+                                                        )
                                                     ) {
-                                                        openBatchDialog.value = true
-                                                    }
-                                                    FilledRoundButton(
-                                                        description = stringResource(id = R.string.dialogCancel),
-                                                        icon = Phosphor.CaretDown,
-                                                    ) {
-                                                        updaterExpanded = !updaterExpanded
-                                                    }
-                                                }
-                                                UpdatedPackageRecycler(
-                                                    productsList = mainState.updatedPackages,
-                                                    onClick = { item ->
-                                                        scope.launch {
-                                                            paneNavigator.navigateTo(
-                                                                ListDetailPaneScaffoldRole.Detail,
-                                                                item.packageName
-                                                            )
+                                                        ActionButton(
+                                                            text = stringResource(id = R.string.backup_all_updated),
+                                                            icon = Phosphor.ArchiveTray,
+                                                            modifier = Modifier.weight(1f),
+                                                            coloring = ColoringState.Positive,
+                                                        ) {
+                                                            openBatchDialog.value = true
+                                                        }
+                                                        FilledRoundButton(
+                                                            description = stringResource(id = R.string.dialogCancel),
+                                                            icon = Phosphor.CaretDown,
+                                                        ) {
+                                                            updaterExpanded = !updaterExpanded
                                                         }
                                                     }
+                                                    UpdatedPackageRecycler(
+                                                        productsList = mainState.updatedPackages,
+                                                        onClick = { item ->
+                                                            scope.launch {
+                                                                paneNavigator.navigateTo(
+                                                                    ListDetailPaneScaffoldRole.Detail,
+                                                                    item.packageName
+                                                                )
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            },
+                                            collapsedView = {
+                                                val text = pluralStringResource(
+                                                    id = R.plurals.updated_apps,
+                                                    count = mainState.updatedPackages.size,
+                                                    mainState.updatedPackages.size
+                                                )
+                                                ExtendedFloatingActionButton(
+                                                    text = { Text(text = text) },
+                                                    icon = {
+                                                        Icon(
+                                                            imageVector = if (updaterExpanded) Phosphor.CaretDown else Phosphor.CircleWavyWarning,
+                                                            contentDescription = text
+                                                        )
+                                                    },
+                                                    elevation = FloatingActionButtonDefaults.elevation(
+                                                        0.dp
+                                                    ),
+                                                    onClick = { updaterExpanded = !updaterExpanded }
                                                 )
                                             }
-                                        },
-                                        collapsedView = {
-                                            val text = pluralStringResource(
-                                                id = R.plurals.updated_apps,
-                                                count = mainState.updatedPackages.size,
-                                                mainState.updatedPackages.size
-                                            )
-                                            ExtendedFloatingActionButton(
-                                                text = { Text(text = text) },
-                                                icon = {
-                                                    Icon(
-                                                        imageVector = if (updaterExpanded) Phosphor.CaretDown else Phosphor.CircleWavyWarning,
-                                                        contentDescription = text
-                                                    )
-                                                },
-                                                elevation = FloatingActionButtonDefaults.elevation(
-                                                    0.dp
-                                                ),
-                                                onClick = { updaterExpanded = !updaterExpanded }
-                                            )
-                                        }
-                                    )
-                                }
-                                if (!(updaterVisible && updaterExpanded) &&
-                                    (mainState.selection.isNotEmpty() || menuButtonAlwaysVisible)
-                                ) {
-                                    ExtendedFloatingActionButton(
-                                        text = { Text(text = mainState.selection.size.toString()) },
-                                        icon = {
-                                            Icon(
-                                                imageVector = Phosphor.List,
-                                                contentDescription = stringResource(id = R.string.context_menu)
-                                            )
-                                        },
-                                        onClick = {
-                                            menuExpanded.value = true
-                                        },
-                                    )
+                                        )
+                                    }
+                                    if (!(updaterVisible && updaterExpanded) &&
+                                        (mainState.selection.isNotEmpty() || menuButtonAlwaysVisible)
+                                    ) {
+                                        ExtendedFloatingActionButton(
+                                            text = { Text(text = mainState.selection.size.toString()) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = Phosphor.List,
+                                                    contentDescription = stringResource(id = R.string.context_menu)
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded.value = true
+                                            },
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    }
-                ) { paddingValues ->
-                    HomePackageRecycler(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(paddingValues),
-                        productsList = mainState.filteredPackages,
-                        selected = { mainState.selection.contains(it) },
-                        onLongClick = onPackageLongClick,
-                        onClick = onPackageClick,
+                        },
                     )
 
                     if (menuExpanded.value) {
@@ -399,5 +369,67 @@ fun HomePage(
                 selectedModes = selectedListModes,
             )
         }
+    }
+}
+
+/**
+ * The list pane of the app list without its activity, view model or pager, so
+ * screenshot tests can render the real rows and header chips on their own.
+ */
+@Composable
+fun AppsContent(
+    packages: PersistentList<Package>,
+    selected: (String) -> Boolean,
+    onClick: (Package) -> Unit,
+    onLongClick: (Package) -> Unit,
+    onOpenBlocklist: () -> Unit,
+    onOpenSortFilter: () -> Unit,
+    modifier: Modifier = Modifier,
+    floatingActionButton: @Composable () -> Unit = {},
+) {
+    Scaffold(
+        modifier = modifier,
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        topBar = {
+            Column {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ActionChip(
+                        modifier = Modifier.weight(1f),
+                        icon = Phosphor.Prohibit,
+                        text = stringResource(id = R.string.sched_blocklist),
+                        positive = false,
+                        fullWidth = true,
+                        onClick = onOpenBlocklist,
+                    )
+                    ActionChip(
+                        modifier = Modifier.weight(1f),
+                        icon = Phosphor.FunnelSimple,
+                        text = stringResource(id = R.string.sort_filter),
+                        positive = true,
+                        fullWidth = true,
+                        onClick = onOpenSortFilter,
+                    )
+                }
+                HorizontalDivider(
+                    thickness = 2.dp,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+        },
+        floatingActionButton = floatingActionButton,
+    ) { paddingValues ->
+        HomePackageRecycler(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues),
+            productsList = packages,
+            selected = selected,
+            onLongClick = onLongClick,
+            onClick = onClick,
+        )
     }
 }

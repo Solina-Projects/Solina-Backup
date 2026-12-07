@@ -10,6 +10,9 @@ import com.materialkolor.Contrast
 import com.materialkolor.PaletteStyle
 import kotlinx.serialization.Serializable
 
+/** Solina brand purple (#7C3AED): the app's own identity, not the system's. */
+const val SOLINA_SEED_COLOR = 0xFF7C3AED
+
 @Immutable
 @Serializable
 sealed class NeoTheme {
@@ -81,6 +84,35 @@ sealed class NeoTheme {
 
         override val seedColor: Long
             get() = 0xFF336644
+
+        override val paletteStyle: Int
+            get() = PaletteStyle.TonalSpot.ordinal
+
+        override val blackOnDark: Boolean
+            get() = false
+
+        override val contrast: Double
+            get() = Contrast.Default.value
+    }
+
+    /**
+     * Solina's own brand theme: purple seed, follows the system light/dark.
+     * This is the default so the app looks like Solina out of the box
+     * (dynamic/wallpaper colouring stays an opt-in choice).
+     */
+    @Serializable
+    data object Solina : NeoTheme() {
+        override val resId: Int
+            get() = R.style.AppTheme
+
+        override val nightMode: Int
+            get() = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+
+        override val dynamicColor: Boolean
+            get() = false
+
+        override val seedColor: Long
+            get() = SOLINA_SEED_COLOR
 
         override val paletteStyle: Int
             get() = PaletteStyle.TonalSpot.ordinal

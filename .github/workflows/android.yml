@@ -55,10 +55,20 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android x86_64-linux-android
 
+      # Prebuilt binary instead of `cargo install`: no 5-minute compile on
+      # every run, and the tool itself is cached by the action.
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/solina-core -> target
+          key: solina-core
 
       - name: Install Android NDK
         run: |
@@ -71,15 +81,32 @@ jobs:
       - name: Rust unit tests
         run: cargo test --manifest-path rust/solina-core/Cargo.toml --locked
 
-      - name: Build Rust core for arm64-v8a
+      - name: Build Rust core for arm64-v8a + x86_64
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           cd rust/solina-core
-          cargo ndk -t arm64-v8a -o ../../src/main/jniLibs build --release
-          ls -lh ../../src/main/jniLibs/arm64-v8a/
+          cargo ndk -t arm64-v8a -t x86_64 -o ../../src/main/jniLibs build --release
+          ls -lh ../../src/main/jniLibs/arm64-v8a/ ../../src/main/jniLibs/x86_64/
 
-      - name: Unit tests + debug APK
-        run: ./gradlew :testDebugUnitTest :assembleDebug --stacktrace
+      # verifyRoborazziDebug compares the rendered screens against the
+      # committed baselines in src/test/screenshots, so a UI change that was
+      # not recorded fails here instead of shipping silently. Lint runs against
+      # lint-baseline.xml: the pre-existing debt is frozen, new issues fail.
+      - name: Unit tests, screenshot tests, lint + debug APK
+        run: ./gradlew :testDebugUnitTest :verifyRoborazziDebug :lintDebug :assembleDebug --stacktrace
+
+      # Keep screenshot diffs and test reports available when verification fails.
+      - name: Upload UI test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: solina-ui-test-diagnostics
+          path: |
+            build/outputs/roborazzi/**
+            build/reports/tests/testDebugUnitTest/**
+            build/test-results/testDebugUnitTest/**
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Verify APK signature
         run: |

@@ -56,12 +56,15 @@ import com.machiav3lli.backup.manager.handler.ExportsHandler
 import com.machiav3lli.backup.manager.handler.LogsHandler
 import com.machiav3lli.backup.manager.handler.PGPHandler
 import com.machiav3lli.backup.manager.handler.ShellHandler
+import com.machiav3lli.backup.manager.handler.WebhookHandler
 import com.machiav3lli.backup.manager.handler.WorkHandler
 import com.machiav3lli.backup.manager.services.PackageUnInstalledReceiver
+import com.machiav3lli.backup.manager.tasks.SolinaHomeWorker
 import com.machiav3lli.backup.ui.activities.NeoActivity
 import com.machiav3lli.backup.ui.activities.viewModelsModule
 import com.machiav3lli.backup.ui.pages.pref_busyHitTime
 import com.machiav3lli.backup.ui.pages.pref_cancelOnStart
+import com.machiav3lli.backup.ui.pages.pref_homePeriodicBackup
 import com.machiav3lli.backup.utils.FileUtils.BackupLocationInAccessibleException
 import com.machiav3lli.backup.utils.ISO_DATE_TIME_FORMAT_MS
 import com.machiav3lli.backup.utils.StorageLocationNotConfiguredException
@@ -213,6 +216,14 @@ class NeoApp : Application(), KoinStartup {
         if (pref_cancelOnStart.value)
             work.cancel()
         work.prune()
+
+        // Keep the daily Home-engine chain in sync with the stored preference.
+        // WorkManager keeps the chain across reboots and app updates, but the
+        // user can switch it off from Settings, so enforce it on every start.
+        runCatching {
+            if (pref_homePeriodicBackup.value) SolinaHomeWorker.enqueueDaily()
+            else SolinaHomeWorker.cancel()
+        }.onFailure { Timber.w(it, "could not sync SolinaHomeWorker") }
 
         MainScope().launch {
             addInfoLogText("--> click title to keep infobox open")
@@ -658,6 +669,7 @@ val handlersModule = module {
     single { WorkManager.getInstance(get()) }
     single { WorkHandler(get(), get()) }
     single { ExportsHandler(get()) }
+    single { WebhookHandler() }
     single { get<Context>().getSystemService(Context.POWER_SERVICE) as PowerManager }
     singleOf(::PGPHandler)
 }
