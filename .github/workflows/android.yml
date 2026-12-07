@@ -95,6 +95,19 @@ jobs:
       - name: Unit tests, screenshot tests, lint + debug APK
         run: ./gradlew :testDebugUnitTest :verifyRoborazziDebug :lintDebug :assembleDebug --stacktrace
 
+      # Keep screenshot diffs and test reports available when verification fails.
+      - name: Upload UI test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: solina-ui-test-diagnostics
+          path: |
+            build/outputs/roborazzi/**
+            build/reports/tests/testDebugUnitTest/**
+            build/test-results/testDebugUnitTest/**
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Verify APK signature
         run: |
           APK=$(find . -path '*build/outputs/apk/debug/*.apk' | head -n 1)
