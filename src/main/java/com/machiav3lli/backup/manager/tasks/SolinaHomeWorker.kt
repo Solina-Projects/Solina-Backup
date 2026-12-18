@@ -9,6 +9,12 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.workDataOf
+import kotlinx.coroutines.flow.first
+import com.machiav3lli.backup.ui.pages.ExportResult
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -30,20 +36,32 @@ class SolinaHomeWorker(context: Context, params: WorkerParameters) :
 
     override suspend fun doWork(): Result {
         val ctx = applicationContext
-        runCatching { writeSystemSnapshot(ctx) }
-        if (hasPermission(ctx, Manifest.permission.READ_CONTACTS)) {
-            runCatching { exportContactsVCard(ctx) }
-        }
+        val category = inputData.getString("category")
         val mediaPermission = if (Build.VERSION.SDK_INT >= 33) {
             hasPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) &&
                 hasPermission(ctx, Manifest.permission.READ_MEDIA_VIDEO)
-        } else {
-            hasPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE)
+        } else hasPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE)
+        val results = mutableListOf<kotlin.Result<ExportResult>>()
+        if (category == null || category == "system") results.add(writeSystemSnapshot(ctx))
+        if (category == "contacts" || category == null && hasPermission(ctx, Manifest.permission.READ_CONTACTS))
+            results.add(exportContactsVCard(ctx))
+        if (category == "media" || category == null && mediaPermission) {
+            if (!mediaPermission) return Result.failure()
+            results.add(copyMediaToBackup(ctx) { done, total ->
+                if (isStopped) throw kotlinx.coroutines.CancellationException()
+                if (done == total || done % 10 == 0)
+                    setProgressAsync(workDataOf("done" to done, "total" to total))
+            })
         }
-        if (mediaPermission) {
-            runCatching { copyMediaToBackup(ctx) { _, _ -> /* progress only */ } }
-        }
-        return Result.success()
+        val error = results.firstOrNull { it.isFailure }?.exceptionOrNull()
+        if (error != null || results.isEmpty()) return Result.failure(
+            workDataOf("error" to error?.message?.take(160))
+        )
+        val item = results.last().getOrThrow()
+        return Result.success(workDataOf(
+            "count" to item.count, "bytes" to item.bytes, "name" to item.fileName,
+            "hash" to item.sha256, "verified" to item.verified
+        ))
     }
 
     private fun hasPermission(ctx: Context, perm: String) =
@@ -51,6 +69,28 @@ class SolinaHomeWorker(context: Context, params: WorkerParameters) :
 
     companion object {
         private const val NAME = "solina_home_periodic"
+
+        suspend fun submit(
+            context: Context,
+            category: String,
+            progress: (Int, Int) -> Unit = { _, _ -> },
+        ): kotlin.Result<ExportResult> = runCatching {
+            val manager = WorkManager.getInstance(context.applicationContext)
+            val work = OneTimeWorkRequestBuilder<SolinaHomeWorker>()
+                .setInputData(workDataOf("category" to category)).build()
+            val name = "solina_manual_$category"
+            manager.enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, work).result.get()
+            val id = manager.getWorkInfosForUniqueWork(name).get()
+                .firstOrNull { !it.state.isFinished }?.id ?: work.id
+            val info = checkNotNull(manager.getWorkInfoByIdFlow(id).first { state ->
+                if (state != null) progress(state.progress.getInt("done", 0), state.progress.getInt("total", 0))
+                state?.state?.isFinished == true
+            })
+            val data = info.outputData
+            check(info.state == WorkInfo.State.SUCCEEDED) { data.getString("error") ?: "Export failed" }
+            ExportResult(data.getInt("count", 0), data.getLong("bytes", 0),
+                checkNotNull(data.getString("name")), data.getString("hash"), data.getBoolean("verified", false))
+        }
 
         fun enqueueDaily() {
             val req = PeriodicWorkRequestBuilder<SolinaHomeWorker>(24, TimeUnit.HOURS)

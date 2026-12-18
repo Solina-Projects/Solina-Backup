@@ -128,6 +128,17 @@ object SolinaFallback {
     }.getOrDefault(false)
 
     fun aesDecryptFile(input: File, output: File, keyHex: String): Boolean = runCatching {
+        val temp = File.createTempFile("solina-", ".tmp", output.absoluteFile.parentFile)
+        try {
+            check(decryptToTemp(input, temp, keyHex))
+            java.nio.file.Files.move(temp.toPath(), output.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            true
+        } finally {
+            temp.delete()
+        }
+    }.getOrDefault(false)
+
+    private fun decryptToTemp(input: File, output: File, keyHex: String): Boolean = runCatching {
         val key = SecretKeySpec(unhex(keyHex), "AES")
         DataInputStream(BufferedInputStream(FileInputStream(input))).use { din ->
             val head = ByteArray(5)
@@ -150,7 +161,10 @@ object SolinaFallback {
             // Chunked stream.
             while (true) {
                 val nonce = ByteArray(NONCE_LEN)
-                if (din.read(nonce) != NONCE_LEN) break
+                val first = din.read()
+                if (first < 0) break
+                nonce[0] = first.toByte()
+                din.readFully(nonce, 1, NONCE_LEN - 1)
                 val len = din.readInt()
                 require(len in 16..CHUNK_SIZE + 16) { "chunk length out of range" }
                 val ct = ByteArray(len)

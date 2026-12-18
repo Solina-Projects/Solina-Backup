@@ -81,7 +81,7 @@ object BackupRestoreHelper {
         else
             Timber.i("<${packageItem.packageName}> Backup FAILED: ${result.succeeded} ${result.message}")
 
-        housekeepingPackageBackups(packageItem)
+        if (result.succeeded) housekeepingPackageBackups(packageItem)
 
         return result
     }

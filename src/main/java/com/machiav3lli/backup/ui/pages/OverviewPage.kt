@@ -17,6 +17,7 @@
  */
 package com.machiav3lli.backup.ui.pages
 
+import com.machiav3lli.backup.manager.tasks.SolinaHomeWorker
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -410,7 +411,7 @@ private fun CategoryDialog(
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { granted ->
-        if (granted.values.any { it }) pendingMediaBackup = true
+        if (granted.isNotEmpty() && granted.values.all { it }) pendingMediaBackup = true
         else toast(context.getString(R.string.solina_no_permission))
     }
 
@@ -423,7 +424,7 @@ private fun CategoryDialog(
         } else {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        val hasPermission = permissions.any {
+        val hasPermission = permissions.all {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
         if (!hasPermission) {
@@ -434,7 +435,7 @@ private fun CategoryDialog(
         result = null
         mediaProgress = Pair(0, 0)
         scope.launch(Dispatchers.IO) {
-            val outcome = copyMediaToBackup(context) { copied, total ->
+            val outcome = SolinaHomeWorker.submit(context, "media") { copied, total ->
                 scope.launch { mediaProgress = Pair(copied, total) }
             }
             withContext(Dispatchers.Main) {
@@ -501,7 +502,7 @@ private fun CategoryDialog(
         running = "contacts"
         result = null
         scope.launch(Dispatchers.IO) {
-            val outcome = exportContactsVCard(context)
+            val outcome = SolinaHomeWorker.submit(context, "contacts")
             withContext(Dispatchers.Main) {
                 running = null
                 result = outcome.fold(
@@ -525,7 +526,7 @@ private fun CategoryDialog(
         running = "snapshot"
         result = null
         scope.launch(Dispatchers.IO) {
-            val outcome = writeSystemSnapshot(context)
+            val outcome = SolinaHomeWorker.submit(context, "system")
             withContext(Dispatchers.Main) {
                 running = null
                 result = outcome.fold(
@@ -571,6 +572,8 @@ private fun CategoryDialog(
             verticalArrangement = Arrangement.spacedBy(Spacing.md)
         ) {
             Text(text = title, style = MaterialTheme.typography.titleLarge)
+            if (category in listOf(OverviewCategory.MEDIA, OverviewCategory.CONTACTS, OverviewCategory.SYSTEM))
+                ExportPrivacy()
 
             when (category) {
                 OverviewCategory.APPS -> {
@@ -644,6 +647,7 @@ private fun CategoryDialog(
                     ) {
                         Text(text = stringResource(R.string.solina_verify_exports))
                     }
+                    MediaRecovery(running == null, result)
                 }
 
                 OverviewCategory.MESSAGES -> {
@@ -831,13 +835,13 @@ private fun QuickBackupSheet(
         )
     } else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 
-    fun hasMediaPermission() = mediaPermissions.any {
+    fun hasMediaPermission() = mediaPermissions.all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { granted -> if (granted.values.any { it }) pendingMedia = true }
+    ) { granted -> if (granted.isNotEmpty() && granted.values.all { it }) pendingMedia = true else result = context.getString(R.string.solina_no_permission) }
 
     fun runSelected() {
         val targets = selected
@@ -850,39 +854,39 @@ private fun QuickBackupSheet(
         result = null
         if (QuickTarget.APPS in targets) onBackupApps()
         scope.launch {
-            var done = if (QuickTarget.APPS in targets) 1 else 0
+            var done = 0
             var failure: String? = null
             withContext(Dispatchers.IO) {
                 if (QuickTarget.MEDIA in targets) {
-                    copyMediaToBackup(context) { _, _ -> }.fold(
+                    SolinaHomeWorker.submit(context, "media") { _, _ -> }.fold(
                         onSuccess = { done++ },
                         onFailure = { failure = solinaErrorText(context, it) }
                     )
                 }
-                if (QuickTarget.CONTACTS in targets && failure == null) {
-                    exportContactsVCard(context).fold(
+                if (QuickTarget.CONTACTS in targets) {
+                    SolinaHomeWorker.submit(context, "contacts").fold(
                         onSuccess = { done++ },
                         onFailure = { failure = solinaErrorText(context, it) }
                     )
                 }
-                if (QuickTarget.SYSTEM in targets && failure == null) {
-                    writeSystemSnapshot(context).fold(
+                if (QuickTarget.SYSTEM in targets) {
+                    SolinaHomeWorker.submit(context, "system").fold(
                         onSuccess = { done++ },
                         onFailure = { failure = solinaErrorText(context, it) }
                     )
                 }
             }
-            if (QuickTarget.MESSAGES in targets && failure == null) {
+            if (QuickTarget.MESSAGES in targets) {
                 activity.startBatchAction(
                     true,
                     selectedPackageNames = listOf("special.smsmms.json"),
                     selectedModes = listOf(altModeToMode(ALT_MODE_DATA, true))
                 )
-                done++
             }
             withContext(Dispatchers.Main) {
                 running = false
-                result = failure ?: context.getString(
+                result = failure ?: if (QuickTarget.APPS in targets || QuickTarget.MESSAGES in targets)
+                    context.getString(R.string.solina_queued, done) else context.getString(
                     R.string.solina_quick_done,
                     done,
                     targets.size
@@ -921,6 +925,7 @@ private fun QuickBackupSheet(
                 text = stringResource(R.string.solina_quick_hint),
                 style = MaterialTheme.typography.bodyMedium
             )
+            ExportPrivacy()
             Spacer(Modifier.height(Spacing.sm))
 
             QuickTargetRow(

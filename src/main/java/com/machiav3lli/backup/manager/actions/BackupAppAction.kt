@@ -217,7 +217,7 @@ open class BackupAppAction(context: Context, work: AppActionWork?, shell: ShellH
                 for (file in backupInstanceDir.listFiles(useCache = false)) {
                     val name = file.name ?: continue
                     if (BackupIntegrity.isArchive(name) && !BackupIntegrity.verifyArchive(backupInstanceDir, name))
-                        throw BackupFailedException("Checksum verification failed: $name")
+                        throw BackupFailedException("Checksum verification failed: $name", null)
                 }
                 // Encrypted archives also carry a `.kdf` marker for inspection.
                 // This is best-effort: the authoritative record of the KDF

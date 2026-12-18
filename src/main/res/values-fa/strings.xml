@@ -618,4 +618,17 @@
     <string name="solina_verify_ok">همهٔ فایل‌های صادرشده هنوز با checksum ثبت‌شده‌شان مطابقت دارند.</string>
     <string name="solina_verify_failed">یک فایل صادرشده گم شده یا با checksum خود مطابقت ندارد.</string>
     <string name="solina_contacts_restore_hint">یک فایل .vcf یا یک خروجی رمزگذاری‌شدهٔ .enc که با رمز پشتیبان‌گیری ساخته شده را انتخاب کنید.</string>
+    <string name="solina_queued">%1$d خروجی آماده شد. نتیجهٔ برنامه‌ها یا پیام‌ها را در صف عملیات ببینید.</string>
+    <string name="solina_plain">رسانه، مخاطبین و گزارش تنظیمات بدون رمزگذاری ذخیره می‌شوند.</string>
+    <string name="solina_private">رسانه، مخاطبین و گزارش تنظیمات با رمز ذخیره می‌شوند. رمز را برای بازیابی نگه دارید.</string>
+    <string name="solina_password_required">برای خروجی‌های خانه رمز تعیین کنید یا حالت بدون رمز را انتخاب کنید.</string>
+    <string name="solina_index_error">نسخه باز نشد. رمز و دسترسی به حافظه را بررسی کنید.</string>
+    <string name="solina_restored_files">%1$d فایل بازیابی و بررسی شد.</string>
+    <string name="solina_restore_interrupted">بازیابی کامل نشد. پوشهٔ جدید، رمز و فضای خالی را بررسی کنید.</string>
+    <string name="solina_history">تاریخچه و بازیابی رسانه‌ها</string>
+    <string name="solina_changes">نسبت به نسخهٔ قبلی، %1$d محتوای تازه و %2$d محتوای حذف‌شده</string>
+    <string name="solina_restore_detail">فایل‌ها بررسی و در پوشه‌ای تازه ذخیره می‌شوند. فایل‌های قبلی حفظ می‌شوند. نسخهٔ بازیابی‌شده بدون رمز است.</string>
+    <string name="solina_restore_folder">انتخاب محل بازیابی</string>
+    <string name="solina_partial_media">%1$d فایل ناموفق بود. دوباره اجرا کنید تا نسخه با استفاده از فایل‌های سالم تکمیل شود.</string>
+    <string name="solina_empty_media">رسانه‌ای در دسترس نبود. مجوزها و آلبوم‌ها را بررسی کنید.</string>
 </resources>

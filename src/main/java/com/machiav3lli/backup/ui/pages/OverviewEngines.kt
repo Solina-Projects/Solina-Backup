@@ -36,20 +36,16 @@ import com.machiav3lli.backup.R
 import com.machiav3lli.backup.SolinaNative
 import com.machiav3lli.backup.data.entity.Package
 import com.machiav3lli.backup.data.entity.StorageFile
-import com.machiav3lli.backup.data.preferences.NeoPrefs
 import com.machiav3lli.backup.utils.backupDirConfigured
 import com.machiav3lli.backup.utils.extensions.Android
 import com.machiav3lli.backup.utils.extensions.localizedDigits
 import java.io.File
-import java.security.DigestInputStream
-import java.security.MessageDigest
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
-import org.koin.java.KoinJavaComponent.get
 
 /**
  * Real engines behind the new Home overview (Solina Backup).
@@ -98,71 +94,36 @@ data class ExportResult(
     val verified: Boolean = false,
 )
 
-/** Escape a string for inclusion in a JSON string literal. */
-private fun jsonEscape(value: String): String =
-    value.replace("\\", "\\\\").replace("\"", "\\\"")
-        .replace("\n", "\\n").replace("\r", "\\r")
-
-/**
- * Verify a Solina export manifest against the files on disk.
- * `manifestJson` uses absolute paths (as written by [copyMediaToBackup]);
- * verification hashes each file with the Rust engine (Kotlin fallback).
- */
-/**
- * PBKDF2 key (hex) for encrypting Home exports. Salt is a fixed, public
- * app constant: the secret is the user password.
- */
-private fun exportKeyHex(password: String): String {
+internal fun exportKey(password: String): ByteArray {
     val salt = "SolinaBackup/v1".toByteArray(Charsets.UTF_8)
     val spec = PBEKeySpec(password.toCharArray(), salt, 310_000, 256)
     val key = SecretKeyFactory.getInstance("PBKDF2withHmacSHA256").generateSecret(spec).encoded
-    return key.joinToString("") { "%02x".format(it) }
+    return key
 }
 
-private fun exportPassword(): String? =
-    runCatching { get<NeoPrefs>(NeoPrefs::class.java).password.value }.getOrNull()?.takeIf { it.isNotBlank() }
-
-/**
- * Encrypt an already-written export file in place (plain file removed).
- * Output: <name>.enc (chunked AES-GCM) + <name>.enc.sha256 sidecar.
- */
-fun encryptExportFile(file: File): Boolean {
-    if (!file.isFile) return false
-    val password = exportPassword() ?: return false
-    val encPath = file.absolutePath + ".enc"
-    val ok = SolinaNative.aesEncryptFile(file.absolutePath, encPath, exportKeyHex(password))
-    if (ok) {
-        val hash = SolinaNative.sha256File(encPath)
-        runCatching {
-            File(encPath + ".sha256").writeText("$hash  ${file.name}.enc\n")
-        }
-        file.delete()
+internal fun exportPassword(): String? {
+    val password = pref_password.value.takeIf { it.isNotBlank() }
+    check(password != null || pref_encryption_mode.value == com.machiav3lli.backup.ENCRYPTION.NONE.ordinal) {
+        "A password is required for private Home exports"
     }
-    return ok
+    return password
 }
 
 fun decryptExportFile(encFile: File, output: File): Boolean {
     val password = exportPassword() ?: return false
-    return SolinaNative.aesDecryptFile(encFile.absolutePath, output.absolutePath, exportKeyHex(password))
+    val key = exportKey(password)
+    val header = ByteArray(7)
+    encFile.inputStream().use { it.read(header) }
+    if (header.decodeToString() == "SLMETA1") {
+        output.writeBytes(openDocument(encFile.readBytes(), key))
+        return true
+    }
+    return SolinaNative.aesDecryptFile(encFile.absolutePath, output.absolutePath,
+        key.joinToString("") { "%02x".format(it) })
 }
 
 fun verifyExportManifest(manifestJson: String): Boolean =
     SolinaNative.verifyManifest(manifestJson)
-
-/**
- * On-demand verification: hash every file of the newest media manifest and
- * compare with the recorded SHA-256 values (moved out of the copy path, which
- * now hashes in a single pass).
- */
-fun verifyLatestMediaManifest(): Boolean {
-    val dir = backupRootOrNull()?.findFile("SolinaBackup-media")
-        ?: return false
-    val manifest = dir.listFiles()
-        ?.filter { it.name?.startsWith("SolinaBackup-media-manifest") == true && it.name?.endsWith(".json") == true }
-        ?.maxByOrNull { it.name.orEmpty() }
-        ?: return false
-    return verifyExportManifest(manifest.readText())
-}
 
 fun formatBytes(context: Context, bytes: Long): String =
     Formatter.formatFileSize(context, bytes)
@@ -183,7 +144,9 @@ fun solinaErrorText(context: Context, error: Throwable): String = when {
         context.getString(R.string.solina_error_write)
 
     error.message?.contains("files failed to copy") == true ->
-        context.getString(R.string.solina_error_copy)
+        context.getString(R.string.solina_partial_media, error.message?.substringBefore(' ')?.toIntOrNull() ?: 1)
+
+    error.message == "No accessible media" -> context.getString(R.string.solina_empty_media)
 
     else -> context.getString(R.string.solina_error_generic)
 }
@@ -215,7 +178,7 @@ fun formatBackupDate(epochMillis: Long): String {
 }
 
 fun timestampFileSuffix(): String =
-    SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+    SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
 
 //------------------------------------------------------------------------------------------ stats
 
@@ -346,7 +309,7 @@ fun queryMediaStats(context: Context): Pair<Int?, Long?> {
 
 fun computeCategoryStats(context: Context, packages: List<Package>): CategoryStats {
     val apps = packages.filter { !it.isSpecial }
-    val backupsTotal = packages.sumOf { it.latestBackup?.size ?: 0L }
+    val backupsTotal = apps.sumOf { app -> app.backupList.sumOf { it.size } }
     val apkTotal = apps.sumOf { pkg ->
         runCatching {
             var size = 0L
@@ -447,19 +410,19 @@ fun currentBackupVolume(context: Context): BackupVolume? {
     val volumes = listBackupVolumes(context)
     if (volumes.isEmpty()) return null
     val configured = runCatching { backupDirConfigured }.getOrNull()
-        ?: return volumes.firstOrNull { !it.isRemovable } ?: volumes.first()
+        ?: return null
     return try {
         val uri = Uri.parse(configured)
         if (uri.scheme == "file") {
-            uri.path?.let { statFsVolume(context, File(it)) } ?: volumes.first()
+            uri.path?.let { statFsVolume(context, File(it)) }
         } else {
             val treeId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
             val uuid = treeId?.substringBefore(":")?.takeIf { it != "primary" }
-            if (uuid == null) volumes.firstOrNull { !it.isRemovable } ?: volumes.first()
-            else volumes.firstOrNull { it.uuid == uuid } ?: volumes.first()
+            if (treeId == null) null else if (uuid == null) volumes.firstOrNull { !it.isRemovable }
+            else volumes.firstOrNull { it.uuid == uuid }
         }
     } catch (_: Throwable) {
-        volumes.first()
+        null
     }
 }
 
@@ -551,16 +514,8 @@ fun exportContactsVCard(context: Context): Result<ExportResult> {
         val fileName = "contacts-${timestampFileSuffix()}.vcf"
         val dir = root.ensureDirectory("SolinaBackup")
         val bytes = cards.toString().toByteArray()
-        val ok = dir.createFile(fileName, "text/vcard").writeText(cards.toString())
-        if (!ok) return Result.failure(IllegalStateException("could not write $fileName"))
-        // Hash the exact exported bytes with the Rust engine (Kotlin fallback)
-        // and leave a .sha256 sidecar next to the export for later verification.
-        val hash = SolinaNative.sha256Bytes(bytes)
-        runCatching {
-            dir.createFile("$fileName.sha256", "text/plain").writeText("$hash  $fileName\n")
-        }
-        runCatching { dir.findFile(fileName)?.path?.let { encryptExportFile(File(it)) } }
-        Result.success(ExportResult(count, bytes.size.toLong(), fileName, sha256 = hash))
+        check(count > 0) { "No accessible contacts" }
+        Result.success(saveDocument(dir, fileName, bytes, count))
     } catch (e: SecurityException) {
         Result.failure(e)
     } catch (e: Throwable) {
@@ -683,7 +638,7 @@ fun importContactsFromPickedUri(
     uri: Uri,
 ): Result<ContactsImportResult> {
     if (!isEncryptedExport(context, uri)) return importContactsVCard(context, uri)
-    val cacheDir = File(context.cacheDir, "solina-restore")
+    val cacheDir = File(context.cacheDir, "solina-restore-${java.util.UUID.randomUUID()}")
     return try {
         cacheDir.mkdirs()
         val stamp = System.currentTimeMillis()
@@ -708,6 +663,7 @@ data class MediaItem(
     val displayName: String,
     val mimeType: String?,
     val size: Long,
+    val album: String = "",
 )
 
 /** Lists the same DCIM / Pictures / Movies files the stats count. */
@@ -719,7 +675,8 @@ fun listMediaItems(context: Context): List<MediaItem> {
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.MIME_TYPE,
-            MediaStore.MediaColumns.SIZE
+            MediaStore.MediaColumns.SIZE,
+            if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
         )
         val imageSelection: String?
         val videoSelection: String?
@@ -742,7 +699,7 @@ fun listMediaItems(context: Context): List<MediaItem> {
         cr.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             projection, imageSelection, imageArgs, null
-        )?.use { cursor ->
+        )!!.use { cursor ->
             while (cursor.moveToNext()) {
                 items.add(
                     MediaItem(
@@ -752,7 +709,10 @@ fun listMediaItems(context: Context): List<MediaItem> {
                         ),
                         displayName = cursor.getString(1) ?: "image-${cursor.getLong(0)}.jpg",
                         mimeType = cursor.getString(2),
-                        size = cursor.getLong(3)
+                        size = cursor.getLong(3),
+                        album = cursor.getString(4).orEmpty().let {
+                            if (Build.VERSION.SDK_INT >= 29) it else it.substringBeforeLast('/').substringAfterLast('/')
+                        }
                     )
                 )
             }
@@ -760,7 +720,7 @@ fun listMediaItems(context: Context): List<MediaItem> {
         cr.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             projection, videoSelection, videoArgs, null
-        )?.use { cursor ->
+        )!!.use { cursor ->
             while (cursor.moveToNext()) {
                 items.add(
                     MediaItem(
@@ -770,122 +730,18 @@ fun listMediaItems(context: Context): List<MediaItem> {
                         ),
                         displayName = cursor.getString(1) ?: "video-${cursor.getLong(0)}.mp4",
                         mimeType = cursor.getString(2),
-                        size = cursor.getLong(3)
+                        size = cursor.getLong(3),
+                        album = cursor.getString(4).orEmpty().let {
+                            if (Build.VERSION.SDK_INT >= 29) it else it.substringBeforeLast('/').substringAfterLast('/')
+                        }
                     )
                 )
             }
         }
-    } catch (_: SecurityException) {
-        return emptyList()
-    } catch (_: Throwable) {
-        return emptyList()
+    } catch (e: Exception) {
+        throw e
     }
     return items
-}
-
-/**
- * Real photo/video backup: copies every listed media file into the backup
- * directory ("SolinaBackup-media" folder). Reports progress as (copied, total).
- *
- * Each copied file is hashed with the Rust engine (Kotlin fallback) when the
- * destination is a real file on disk, and a manifest JSON
- * (SolinaBackup-media-manifest-<timestamp>.json) with name/size/SHA-256 per file is
- * written next to the copies and immediately re-verified by re-hashing.
- */
-fun copyMediaToBackup(
-    context: Context,
-    onProgress: (copied: Int, total: Int) -> Unit,
-): Result<ExportResult> {
-    val root = backupRootOrNull()
-        ?: return Result.failure(IllegalStateException("backup location not configured"))
-    return try {
-        val items = listMediaItems(context)
-        val dir = root.ensureDirectory("SolinaBackup-media")
-        var copied = 0
-        var bytes = 0L
-        var failed = 0
-        val manifestEntries = StringBuilder()
-        items.forEachIndexed { index, item ->
-            try {
-                val displayName = item.displayName
-                val dot = displayName.lastIndexOf('.')
-                val stem = if (dot > 0) displayName.substring(0, dot) else displayName
-                val ext = if (dot > 0) displayName.substring(dot) else ""
-
-                // Single pass: copy + SHA-256 together (DigestInputStream).
-                val digest = MessageDigest.getInstance("SHA-256")
-                var written = 0L
-                val target = dir.createFile(displayName, item.mimeType ?: "application/octet-stream")
-                try {
-                    context.contentResolver.openInputStream(item.contentUri)?.use { raw ->
-                        val input = DigestInputStream(raw, digest)
-                        target.outputStream()?.use { output ->
-                            written = input.copyTo(output)
-                        } ?: throw IllegalStateException("cannot open ${target.path}")
-                    } ?: throw IllegalStateException("cannot read ${item.contentUri}")
-                } catch (t: Throwable) {
-                    runCatching { target.delete() }
-                    throw t
-                }
-                val hash = digest.digest().joinToString("") { "%02x".format(it) }
-
-                // Content-addressed dedup: keep one physical copy per hash.
-                val dedupName = "${stem}__${hash.take(12)}$ext"
-                val existing = target.path != dedupName && dir.findFile(dedupName) != null
-                val storedName = when {
-                    existing -> {
-                        // Duplicate content of an earlier run/file: reuse it.
-                        target.delete()
-                        dedupName
-                    }
-                    runCatching { target.renameTo(dedupName) }.getOrDefault(false) -> dedupName
-                    else -> displayName
-                }
-                bytes += written
-                copied++
-                manifestEntries.append(
-                    "    {\"path\": \"${jsonEscape(storedName)}\", " +
-                        "\"name\": \"${jsonEscape(displayName)}\", " +
-                        "\"size\": $written, " +
-                        "\"sha256\": \"$hash\"},\n"
-                )
-            } catch (_: Throwable) {
-                failed++
-            }
-            onProgress(index + 1, items.size)
-        }
-        if (copied == 0 && failed > 0)
-            Result.failure(IllegalStateException("$failed files failed to copy"))
-        else {
-            // Persist a manifest from the hashes collected during the copy pass.
-            var manifestName = ""
-            var verified = false
-            if (manifestEntries.isNotEmpty()) {
-                manifestName = "SolinaBackup-media-manifest-${timestampFileSuffix()}.json"
-                val manifestJson = buildString {
-                    append("{\n  \"app\": \"Solina Backup\",\n")
-                    append("  \"engine\": \"${SolinaNative.engineName()}\",\n")
-                    append("  \"date\": \"${timestampFileSuffix()}\",\n")
-                    append("  \"baseDir\": \"${jsonEscape(dir.path.orEmpty())}\",\n")
-                    append("  \"files\": [\n")
-                    append(manifestEntries.toString().trimEnd(',', '\n'))
-                    append("\n  ]\n}\n")
-                }
-                val writtenManifest = runCatching {
-                    dir.createFile(manifestName, "application/json").writeText(manifestJson)
-                }.getOrDefault(false)
-                verified = writtenManifest &&
-                    dir.path?.let { File(it).isDirectory } == true &&
-                    verifyExportManifest(manifestJson)
-                if (!writtenManifest) manifestName = ""
-            }
-            Result.success(
-                ExportResult(copied, bytes, manifestName, verified = verified)
-            )
-        }
-    } catch (e: Throwable) {
-        Result.failure(e)
-    }
 }
 
 //------------------------------------------------------------------------------------------ system
@@ -941,16 +797,7 @@ fun writeSystemSnapshot(context: Context): Result<ExportResult> {
         val text = json.toString()
         val fileName = "system-snapshot-${timestampFileSuffix()}.json"
         val dir = root.ensureDirectory("SolinaBackup")
-        val ok = dir.createFile(fileName, "application/json").writeText(text)
-        if (!ok) return Result.failure(IllegalStateException("could not write $fileName"))
-        // Hash the exact snapshot bytes with the Rust engine (Kotlin fallback)
-        // and leave a .sha256 sidecar next to the export for later verification.
-        val hash = SolinaNative.sha256Bytes(text.toByteArray())
-        runCatching {
-            dir.createFile("$fileName.sha256", "text/plain").writeText("$hash  $fileName\n")
-        }
-        runCatching { dir.findFile(fileName)?.path?.let { encryptExportFile(File(it)) } }
-        Result.success(ExportResult(1, text.toByteArray().size.toLong(), fileName, sha256 = hash))
+        Result.success(saveDocument(dir, fileName, text.toByteArray(), 1))
     } catch (e: Throwable) {
         Result.failure(e)
     }

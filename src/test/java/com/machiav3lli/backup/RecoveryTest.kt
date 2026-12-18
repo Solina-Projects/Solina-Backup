@@ -1,6 +1,7 @@
 package com.machiav3lli.backup
 
 import com.machiav3lli.backup.utils.*
+import com.machiav3lli.backup.ui.pages.*
 import java.io.File
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
@@ -60,5 +61,27 @@ class RecoveryTest {
         }
         assertEquals("old", hidden.readText())
         assertEquals("new", File(staged, ".data").readText())
+    }
+    @Test fun privateIndexRejectsChangesAndWrongPassword() {
+        val key = ByteArray(32) { it.toByte() }
+        val payload = "آلبوم نوروز".toByteArray()
+        val sealed = sealDocument(payload, key)
+        assertArrayEquals(payload, openDocument(sealed, key))
+        assertThrows(Exception::class.java) { openDocument(sealed, ByteArray(32)) }
+        assertThrows(Exception::class.java) { openDocument(sealed.copyOf(sealed.size - 1), key) }
+    }
+
+    @Test fun safeAlbumNames() {
+        assertEquals("سفر", safePart("سفر"))
+        listOf("", ".", "..", "a/b", "/path").forEach { name ->
+            assertThrows(IllegalArgumentException::class.java) { safePart(name) }
+        }
+    }
+
+    @Test fun incompleteChunkKeepsExistingOutput(@TempDir dir: File) {
+        val dst = File(dir, "restored").apply { writeText("old") }
+        val enc = File(dir, "partial").apply { writeText("SLIN1abc") }
+        assertFalse(SolinaFallback.aesDecryptFile(enc, dst, "01".repeat(32)))
+        assertEquals("old", dst.readText())
     }
 }
