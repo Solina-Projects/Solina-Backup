@@ -35,7 +35,7 @@ object BackupIntegrity {
                         if (n <= 0) break
                     }
                 }
-            }
+            } ?: return null
             digest.digest().joinToString("") { "%02x".format(it) }
         }.getOrNull()
     }

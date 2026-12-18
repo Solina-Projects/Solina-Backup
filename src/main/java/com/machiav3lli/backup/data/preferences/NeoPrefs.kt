@@ -497,7 +497,7 @@ class NeoPrefs private constructor(val context: Context) : KoinComponent {
     val disableVerification = PrefBoolean(
         dataStore = dataStore,
         dataStoreKey = AdvancedPrefKey.DISABLE_VERIFICATION,
-        defaultValue = true,
+        defaultValue = false,
         titleId = R.string.prefs_disableverification,
         summaryId = R.string.prefs_disableverification_summary,
         icon = Phosphor.AndroidLogo,

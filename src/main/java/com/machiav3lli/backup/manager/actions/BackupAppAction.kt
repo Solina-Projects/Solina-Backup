@@ -68,7 +68,7 @@ import com.machiav3lli.backup.utils.getCryptoSalt
 import com.machiav3lli.backup.utils.getEncryptionPassword
 import com.machiav3lli.backup.utils.initIv
 import com.machiav3lli.backup.utils.isCompressionEnabled
-import com.machiav3lli.backup.utils.kdfHeaderText
+import com.machiav3lli.backup.utils.archiveHeader
 import com.machiav3lli.backup.utils.isEncryptionEnabled
 import com.machiav3lli.backup.utils.isPGPEncryptionEnabled
 import com.machiav3lli.backup.utils.isPasswordEncryptionEnabled
@@ -213,7 +213,12 @@ open class BackupAppAction(context: Context, work: AppActionWork?, shell: ShellH
                 // Solina: Rust-accelerated integrity checksums (.sha256
                 // sidecars) for the freshly written archives, so restores can
                 // detect corrupted backup files.
-                runCatching { BackupIntegrity.writeChecksumSidecars(backupInstanceDir) }
+                BackupIntegrity.writeChecksumSidecars(backupInstanceDir)
+                for (file in backupInstanceDir.listFiles(useCache = false)) {
+                    val name = file.name ?: continue
+                    if (BackupIntegrity.isArchive(name) && !BackupIntegrity.verifyArchive(backupInstanceDir, name))
+                        throw BackupFailedException("Checksum verification failed: $name")
+                }
                 // Encrypted archives also carry a `.kdf` marker for inspection.
                 // This is best-effort: the authoritative record of the KDF
                 // parameters is the header inside the archive itself, so a
@@ -284,9 +289,10 @@ open class BackupAppAction(context: Context, work: AppActionWork?, shell: ShellH
                 // restorable even if writing the `.kdf` marker next to it
                 // fails, so a marker problem can never leave a backup that is
                 // silently decrypted with the legacy iteration count.
-                outStream.write(kdfHeaderText().toByteArray(StandardCharsets.UTF_8))
+                val nonce = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+                outStream.write(archiveHeader(nonce).toByteArray(StandardCharsets.UTF_8))
                 outStream = outStream.encryptStream(
-                    password, getCryptoSalt(), iv, CURRENT_KDF_ITERATIONS
+                    password, getCryptoSalt(), nonce, CURRENT_KDF_ITERATIONS
                 )
             }
 

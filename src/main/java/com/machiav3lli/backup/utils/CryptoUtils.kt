@@ -37,10 +37,10 @@ import javax.crypto.CipherOutputStream
 import javax.crypto.NoSuchPaddingException
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
-import kotlin.random.Random
+import java.security.SecureRandom
 
 /**
  * Crypto. The class to handle encryption and decryption of streams.
@@ -126,7 +126,13 @@ fun parseKdfIterations(marker: String?): Int? =
 const val KDF_HEADER_MAGIC = "SOLINAKDF1:"
 
 /** Upper bound for a header line; anything longer is not treated as one. */
-private const val KDF_HEADER_MAX_LENGTH = 48
+private const val KDF_HEADER_MAX_LENGTH = 64
+private const val KDF2 = "SOLINAKDF2:"
+
+fun archiveHeader(iv: ByteArray): String {
+    require(iv.size == 12)
+    return "$KDF2$CURRENT_KDF_ITERATIONS:" + iv.joinToString("") { "%02x".format(it) } + "\n"
+}
 
 /** The archive header for [iterations], terminated by a newline. */
 fun kdfHeaderText(iterations: Int = CURRENT_KDF_ITERATIONS): String =
@@ -146,7 +152,7 @@ fun resolveKdfIterations(headerIterations: Int?, markerIterations: Int?): Int =
  * [iterations] is null for archives without a (readable) header, which are
  * legacy archives; [stream] then still yields the complete payload.
  */
-class EncryptedArchiveHeader(val iterations: Int?, val stream: InputStream) {
+class EncryptedArchiveHeader(val iterations: Int?, val stream: InputStream, val archiveIv: ByteArray? = null) {
     val hasKdfHeader: Boolean get() = iterations != null
 }
 
@@ -170,6 +176,17 @@ fun InputStream.readEncryptedHeader(): EncryptedArchiveHeader {
         }
     } catch (_: IOException) {
         // Keep the payload as it is; reading it later reports the real error.
+    }
+    if (read >= magic.size && String(head, 0, magic.size, StandardCharsets.US_ASCII) == KDF2) {
+        val end = (magic.size until read).firstOrNull { head[it] == 10.toByte() }
+            ?: throw IOException("Incomplete archive header")
+        val fields = String(head, 0, end, StandardCharsets.US_ASCII).split(':')
+        if (fields.size != 3 || !fields[2].matches(Regex("[0-9a-f]{24}")))
+            throw IOException("Invalid archive header")
+        val iterations = parseKdfIterations(fields[1]) ?: throw IOException("Invalid KDF")
+        val nonce = fields[2].chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val payload = ByteArrayInputStream(head, end + 1, read - end - 1)
+        return EncryptedArchiveHeader(iterations, SequenceInputStream(payload, buffered), nonce)
     }
     if (read > magic.size && head.copyOfRange(0, magic.size).contentEquals(magic)) {
         val lineEnd = (magic.size until read).firstOrNull { head[it] == '\n'.code.toByte() }
@@ -228,7 +245,7 @@ fun OutputStream.encryptStream(
     cipherAlgorithm: String = CIPHER_ALGORITHM
 ): CipherOutputStream = try {
     val cipher = Cipher.getInstance(cipherAlgorithm)
-    val ivParams = IvParameterSpec(iv)
+    val ivParams = GCMParameterSpec(128, iv)
     cipher.init(Cipher.ENCRYPT_MODE, secret, ivParams)
     CipherOutputStream(this, cipher)
 } catch (e: NoSuchAlgorithmException) {
@@ -263,7 +280,7 @@ fun InputStream.decryptStream(
     cipherAlgorithm: String = CIPHER_ALGORITHM
 ): CipherInputStream = try {
     val cipher = Cipher.getInstance(cipherAlgorithm)
-    val ivParams = IvParameterSpec(iv ?: DEFAULT_IV)
+    val ivParams = GCMParameterSpec(128, iv ?: DEFAULT_IV)
     cipher.init(Cipher.DECRYPT_MODE, secret, ivParams)
     CipherInputStream(this, cipher)
 } catch (e: NoSuchPaddingException) {
@@ -288,7 +305,5 @@ fun initIv(cipherAlgorithm: String): ByteArray {
     } catch (_: NoSuchPaddingException) {
         DEFAULT_IV_BLOCK_SIZE
     }
-    // IV is nothing secret. Could also be constant, but why not spend a few cpu cycles to have
-    // it dynamic, if the algorithm changes?
-    return Random.nextBytes(blockSize)
+    return ByteArray(blockSize).also { SecureRandom().nextBytes(it) }
 }
