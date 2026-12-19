@@ -209,7 +209,16 @@ fun TarArchiveInputStream.suUnpackTo(targetDir: RootFile, forceOldVersion: Boole
     val strictHardLinks = pref_strictHardLinks.value && !forceOldVersion
     val postponeInfo = mutableMapOf<String, TarArchiveEntry>()
     generateSequence { nextEntry }.forEach { tarEntry ->
+        val path = File(tarEntry.name).toPath()
+        if (!tarEntry.isCheckSumOK || path.isAbsolute || path.any { it.toString() == ".." })
+            throw IOException("Invalid archive entry")
         val targetFile = RootFile(targetDir, tarEntry.name)
+        var ancestor: File? = targetFile
+        while (ancestor != null && ancestor.absolutePath != targetDir.absolutePath) {
+            if (RootFile(ancestor.absolutePath).canonicalPath != ancestor.absolutePath)
+                throw IOException("Unexpected link during restore")
+            ancestor = ancestor.parentFile
+        }
         Timber.d("Extracting ${tarEntry.name} (filesize: ${tarEntry.realSize})")
         targetFile.parentFile?.let {
             if (!it.exists() and !it.mkdirs()) {
@@ -237,10 +246,12 @@ fun TarArchiveInputStream.suUnpackTo(targetDir: RootFile, forceOldVersion: Boole
             tarEntry.isLink                                           -> {
                 // OABX v7 tarapi implementation stores all links as hard links (bug)
                 // and extracts all links as symlinks (repair)
+                if (strictHardLinks && (File(tarEntry.linkName).isAbsolute ||
+                        ".." in tarEntry.linkName.split('/'))) throw IOException("Invalid hard link")
                 if (strictHardLinks)
                     try {
                         runAsRoot(
-                            "$qUtilBox ln ${quote(tarEntry.linkName)} ${quote(targetFile)}"
+                            "$qUtilBox ln ${quote(RootFile(targetDir, tarEntry.linkName))} ${quote(targetFile)}"
                         )
                     } catch (e: Throwable) {
                         throw IOException("Unable to create hardlink: ${tarEntry.linkName} -> ${targetFile.absolutePath} : $e")

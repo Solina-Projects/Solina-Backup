@@ -70,6 +70,7 @@ object ServicePrefKey {
     val RESTORE_PERMISSIONS = booleanPreferencesKey("srv.restorePermissions")
     val NUM_BACKUP_REVISIONS = intPreferencesKey("srv.numBackupRevisions")
     val ENABLE_STORAGE_CHECK = booleanPreferencesKey("srv.enableStorageCheck")
+    val HOME_PERIODIC_BACKUP = booleanPreferencesKey("srv.homePeriodicBackup")
     val COMPRESSION_TYPE = stringPreferencesKey("srv.compressionType")
     val COMPRESSION_LEVEL = intPreferencesKey("srv.compressionLevel")
     val ENABLE_SESSION_INSTALLER = booleanPreferencesKey("srv.enableSessionInstaller")

@@ -64,11 +64,15 @@ fun KeyDialogUI(
         } else userIdFR.requestFocus()
     }
 
+    // The dialog surface (BaseDialog) already paints the container: a Card
+    // here drew a second panel inside it, visible as a lighter inset frame.
     Card(
         shape = MaterialTheme.shapes.large,
-        modifier = Modifier.padding(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(8.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {

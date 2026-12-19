@@ -13,3 +13,6 @@ neo/
 debug/
 *.salive
 rust/*/target/
+
+.env
+node_modules/

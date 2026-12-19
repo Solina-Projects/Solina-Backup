@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Export screens currently ship English and Persian. Other locales use the English fallback. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="solina_queued">%1$d exports completed. Check the queue for app or message results.</string>
+    <string name="solina_plain">Media, contacts and the settings report will be saved without encryption.</string>
+    <string name="solina_private">Media, contacts and the settings report use the configured password. Keep it for recovery.</string>
+    <string name="solina_password_required">Set a password for Home exports or select no encryption.</string>
+    <string name="solina_index_error">Cannot open this snapshot. Check the password and storage.</string>
+    <string name="solina_restored_files">Restored and verified %1$d files.</string>
+    <string name="solina_restore_interrupted">Restore incomplete. Check the new folder, password and free space.</string>
+    <string name="solina_history">Media history and recovery</string>
+    <string name="solina_changes">Compared with the previous snapshot, %1$d new and %2$d removed unique files.</string>
+    <string name="solina_restore_detail">Files are verified and copied to a new folder. Existing files are kept. Decrypted copies will be readable.</string>
+    <string name="solina_restore_folder">Choose recovery location</string>
+    <string name="solina_partial_media">%1$d files failed. Retry to reuse verified files and finish this snapshot.</string>
+    <string name="solina_empty_media">No accessible media found. Check permissions and albums.</string>
+    <string name="solina_contact_preview">Add %1$d contacts? Existing contacts will be kept and duplicates may appear.</string>
+    <string name="solina_import_confirm">Add contacts</string>
+    <string name="solina_contact_partial">Import interrupted. Check contacts before retrying.</string>
+    <string name="solina_continue_setup">Continue with current permissions</string>
+    <string name="solina_apk_only">Only the installation files (APK) will be backed up. Private app data requires root.</string>
+    <string name="solina_intro_access">You can back up contacts, photos, videos and readable APKs without root. Choose a backup folder first. Other permissions are optional and can be granted later.</string>
+</resources>

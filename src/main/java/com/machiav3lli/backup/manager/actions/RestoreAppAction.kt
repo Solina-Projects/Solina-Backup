@@ -34,7 +34,6 @@ import com.machiav3lli.backup.data.entity.ActionResult
 import com.machiav3lli.backup.data.entity.Package
 import com.machiav3lli.backup.data.entity.RootFile
 import com.machiav3lli.backup.data.entity.StorageFile
-import com.machiav3lli.backup.data.plugins.InternalShellScriptPlugin
 import com.machiav3lli.backup.manager.handler.PGPHandler
 import com.machiav3lli.backup.manager.handler.ShellCommands
 import com.machiav3lli.backup.manager.handler.ShellHandler
@@ -42,10 +41,8 @@ import com.machiav3lli.backup.manager.handler.ShellHandler.Companion.hasPmBypass
 import com.machiav3lli.backup.manager.handler.ShellHandler.Companion.quote
 import com.machiav3lli.backup.manager.handler.ShellHandler.Companion.quoteMultiple
 import com.machiav3lli.backup.manager.handler.ShellHandler.Companion.runAsRoot
-import com.machiav3lli.backup.manager.handler.ShellHandler.Companion.runAsRootPipeInCollectErr
 import com.machiav3lli.backup.manager.handler.ShellHandler.Companion.utilBoxQ
 import com.machiav3lli.backup.manager.handler.ShellHandler.ShellCommandFailedException
-import com.machiav3lli.backup.manager.handler.ShellHandler.ShellPipeInFailedException
 import com.machiav3lli.backup.manager.handler.ShellHandler.UnexpectedCommandResult
 import com.machiav3lli.backup.manager.handler.findBackupsPackage
 import com.machiav3lli.backup.manager.tasks.AppActionWork
@@ -53,11 +50,9 @@ import com.machiav3lli.backup.ui.pages.pref_delayBeforeRefreshAppInfo
 import com.machiav3lli.backup.ui.pages.pref_enableSessionInstaller
 import com.machiav3lli.backup.ui.pages.pref_installationPackage
 import com.machiav3lli.backup.ui.pages.pref_refreshAppInfoTimeout
-import com.machiav3lli.backup.ui.pages.pref_restoreAvoidTemporaryCopy
-import com.machiav3lli.backup.ui.pages.pref_restoreCache
 import com.machiav3lli.backup.ui.pages.pref_restoreKillApps
 import com.machiav3lli.backup.ui.pages.pref_restorePermissions
-import com.machiav3lli.backup.ui.pages.pref_restoreTarCmd
+import com.machiav3lli.backup.utils.BackupIntegrity
 import com.machiav3lli.backup.utils.CryptoSetupException
 import com.machiav3lli.backup.utils.checkTarArchive
 import com.machiav3lli.backup.utils.copyDocumentToRootFile
@@ -66,11 +61,12 @@ import com.machiav3lli.backup.utils.extensions.Dirty
 import com.machiav3lli.backup.utils.getCryptoSalt
 import com.machiav3lli.backup.utils.getEncryptionPassword
 import com.machiav3lli.backup.utils.isAllowDowngrade
-import com.machiav3lli.backup.utils.isDisableVerification
 import com.machiav3lli.backup.utils.isPGPEncryptionEnabled
 import com.machiav3lli.backup.utils.isPGPModeEnabled
 import com.machiav3lli.backup.utils.isPasswordEncryptionEnabled
 import com.machiav3lli.backup.utils.isRestoreAllPermissions
+import com.machiav3lli.backup.utils.readEncryptedHeader
+import com.machiav3lli.backup.utils.resolveKdfIterations
 import com.machiav3lli.backup.utils.suUnpackTo
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
@@ -208,24 +204,6 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
         }
     }
 
-    @Throws(ShellCommandFailedException::class)
-    protected fun wipeDirectory(targetPath: String, excludeDirs: List<String>) {
-        if (targetPath != "/" && targetPath.isNotEmpty() && RootFile(targetPath).exists()) {
-            val targetContents: MutableList<String> =
-                mutableListOf(*shell.suGetDirectoryContents(RootFile(targetPath)))
-            targetContents.removeAll(excludeDirs)
-            if (targetContents.isEmpty()) {
-                Timber.i("Nothing to remove in $targetPath")
-                return
-            }
-            val removeTargets = targetContents
-                .map { s -> RootFile(targetPath, s).absolutePath }
-            Timber.d("Removing existing files in $targetPath")
-            val command = "$utilBoxQ rm -rf ${quoteMultiple(removeTargets)}"
-            runAsRoot(command)
-        }
-    }
-
     @Throws(RestoreFailedException::class)
     open fun restorePackage(backupDir: StorageFile, backup: Backup) {
         val packageName = backup.packageName
@@ -304,12 +282,6 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
                 )
             }
             val sb = StringBuilder()
-            val disableVerification = isDisableVerification
-
-            // disable verify apps over usb
-            if (disableVerification)
-                runAsRoot("settings put global verifier_verify_adb_installs 0")
-
             when {
                 pref_enableSessionInstaller.value -> {
                     val packageFiles = listOf(baseApkFile).plus(splitApksInBackup).map {
@@ -380,9 +352,6 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
                     }
             }
 
-            // re-enable verify apps over usb
-            if (disableVerification)
-                runAsRoot("settings put global verifier_verify_adb_installs 1")
         } catch (e: ShellCommandFailedException) {
             val error = extractErrorMessage(e.shellResult)
             Timber.e("Restore APKs failed: $error")
@@ -416,6 +385,35 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
         }
     }
 
+    /**
+     * KDF iterations recorded by the archive's `.kdf` marker. Null when the
+     * archive has none, i.e. it was written before the hardened KDF.
+     */
+    private fun kdfIterationsFor(archive: StorageFile): Int? {
+        val parent = archive.parent
+        val name = archive.name
+        return if (parent != null && name != null)
+            BackupIntegrity.kdfIterations(parent, name) else null
+    }
+
+    /**
+     * Strips the archive's self-describing KDF header (when present) and
+     * decrypts the payload with the iteration count it records. The header
+     * inside the archive is authoritative, because a `.kdf` marker can be
+     * lost (the archive moved on its own) or fail to be written; the marker
+     * and finally the legacy parameters are only fallbacks for archives
+     * written before the header existed.
+     */
+    private fun InputStream.decryptArchive(
+        archive: StorageFile,
+        password: String,
+        iv: ByteArray,
+    ): InputStream {
+        val header = readEncryptedHeader()
+        val iterations = resolveKdfIterations(header.iterations, kdfIterationsFor(archive))
+        return header.stream.decryptStream(password, getCryptoSalt(), header.archiveIv ?: iv, iterations)
+    }
+
     @Throws(RestoreFailedException::class, CryptoSetupException::class, IOException::class)
     protected fun openArchiveFile(
         archive: StorageFile,
@@ -434,7 +432,7 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
                 if (iv == null)
                     throw RestoreFailedException("IV vector could not be read from properties file, decryption impossible")
                 Timber.d("Decryption enabled (password overwritten for this restore)")
-                inputStream = inputStream.decryptStream(overridePassword, getCryptoSalt(), iv)
+                inputStream = inputStream.decryptArchive(archive, overridePassword, iv)
             }
 
             isEncrypted && isPasswordEncryptionEnabled()
@@ -445,7 +443,7 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
                 if (iv == null)
                     throw RestoreFailedException("IV vector could not be read from properties file, decryption impossible")
                 Timber.d("Decryption enabled")
-                inputStream = inputStream.decryptStream(password, getCryptoSalt(), iv)
+                inputStream = inputStream.decryptArchive(archive, password, iv)
             }
 
             isEncrypted && isPGPEncryptionEnabled()
@@ -477,7 +475,7 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
     }
 
     @Throws(RestoreFailedException::class, CryptoSetupException::class)
-    fun genericRestoreFromArchiveTarApi(
+    fun genericRestoreFromArchive(
         dataType: String,
         archive: StorageFile,
         targetPath: String,
@@ -492,36 +490,44 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
         if (!archive.exists()) {
             throw RestoreFailedException("Backup archive at $archive is missing")
         }
-        var tempDir: RootFile? = null
+        // Solina: never unpack an archive over real data when it no longer
+        // matches the checksum recorded next to it at backup time.
+        val checksumDir = archive.parent
+        val archiveName = archive.name
+        if (checksumDir != null && archiveName != null) {
+            val hasSidecar = checksumDir.findFile("$archiveName.sha256") != null
+            if (hasSidecar && !BackupIntegrity.verifyArchive(checksumDir, archiveName))
+                throw RestoreFailedException(
+                    "Backup archive $archiveName does not match its recorded checksum"
+                )
+        }
+        val target = RootFile(targetPath)
+        require(target.isAbsolute && target.toPath().normalize().parent != null)
+        if (!target.exists() && !target.mkdirs()) throw RestoreFailedException("Cannot create $target")
+        val prefix = ".solina-restore-" + java.util.UUID.randomUUID()
+        val staged = RootFile(target, "$prefix-new")
+        val undo = RootFile(target, "$prefix-old")
+        val preserved = NeoApp.assets.DATA_RESTORE_EXCLUDED_BASENAMES
         try {
-            TarArchiveInputStream(
-                openArchiveFile(archive, isCompressed, compressionType, isEncrypted, iv)
-            ).use { archiveStream ->
-                if (pref_restoreAvoidTemporaryCopy.value) {
-                    // clear the data from the final directory
-                    wipeDirectory(
-                        targetPath,
-                        NeoApp.assets.DATA_RESTORE_EXCLUDED_BASENAMES
-                    )
-                    archiveStream.suUnpackTo(RootFile(targetPath), forceOldVersion)
-                } else {
-                    // Create a temporary directory in OABX's cache directory and uncompress the data into it
-                    //File(cachePath, "restore_${UUID.randomUUID()}").also { it.mkdirs() }.let {
-                    Files.createTempDirectory(cachePath?.toPath(), "restore_")?.toFile()?.let {
-                        tempDir = RootFile(it)
-                        archiveStream.suUnpackTo(tempDir, forceOldVersion)
-                        // clear the data from the final directory
-                        wipeDirectory(
-                            targetPath,
-                            NeoApp.assets.DATA_RESTORE_EXCLUDED_BASENAMES
-                        )
-                        // Move all the extracted data into the target directory
-                        val command =
-                            "$utilBoxQ mv -f ${quote(tempDir.toString())}/* ${quote(targetPath)}/"
-                        runAsRoot(command)
-                    } ?: throw IOException("Could not create temporary directory $targetPath")
+            val current = shell.suGetDirectoryContents(target).filterNot { it in preserved }
+            if (current.any { it.startsWith(".solina-restore-") })
+                throw IOException("Previous restore requires recovery in $target")
+            runAsRoot("$utilBoxQ mkdir -m 700 ${quote(staged)} ${quote(undo)}")
+            openArchiveFile(archive, isCompressed, compressionType, isEncrypted, iv).use { input ->
+                TarArchiveInputStream(input).use { tar ->
+                    tar.suUnpackTo(staged, forceOldVersion)
+                    // Consume trailing data so a late stream/authentication error precedes promotion.
+                    val buffer = ByteArray(65536)
+                    while (input.read(buffer) != -1) { }
                 }
             }
+            val incoming = shell.suGetDirectoryContents(staged).filterNot { it in preserved }
+            com.machiav3lli.backup.utils.replaceStaged(
+                target, staged, undo, current, incoming
+            ) { from, to ->
+                runAsRoot("$utilBoxQ mv ${quote(from.absolutePath)} ${quote(to.absolutePath)}")
+            }
+            if (!undo.deleteRecursive()) Timber.w("Old data retained in $undo")
         } catch (e: FileNotFoundException) {
             throw RestoreFailedException("Backup archive at $archive is missing", e)
         } catch (e: IOException) {
@@ -537,148 +543,9 @@ open class RestoreAppAction(context: Context, work: AppActionWork?, shell: Shell
                 e
             )
         } finally {
-            // Clean up the temporary directory if it was initialized
-            tempDir?.let {
-                try {
-                    it.deleteRecursive()
-                } catch (e: IOException) {
-                    Timber.e("Could not delete temporary directory $it. Cache Size might be growing. Reason: $e")
-                }
-            }
-        }
-    }
-
-    @Throws(RestoreFailedException::class, CryptoSetupException::class, NotImplementedError::class)
-    fun genericRestoreFromArchiveTarCmd(
-        dataType: String,
-        archive: StorageFile,
-        targetPath: String,
-        isCompressed: Boolean,
-        compressionType: String?,
-        isEncrypted: Boolean,
-        iv: ByteArray?,
-    ) {
-        RootFile(targetPath).let { targetDir ->
-            // Check if the archive exists, uncompressTo can also throw FileNotFoundException
-            if (!archive.exists()) {
-                throw RestoreFailedException("Backup archive at $archive is missing")
-            }
-            try {
-                openArchiveFile(
-                    archive,
-                    isCompressed,
-                    compressionType,
-                    isEncrypted,
-                    iv
-                ).use { archiveStream ->
-
-                    targetDir.mkdirs()  // in case it doesn't exist
-
-                    wipeDirectory(
-                        targetDir.absolutePath,
-                        NeoApp.assets.DATA_RESTORE_EXCLUDED_BASENAMES
-                    )
-
-                    val tarScript = InternalShellScriptPlugin.findScript("tar").toString()
-                    val qTarScript = quote(tarScript)
-
-                    var options = ""
-                    options += " --exclude ${quote(NeoApp.assets.RESTORE_EXCLUDE_FILE)}"
-                    if (!pref_restoreCache.value) {
-                        options += " --exclude ${quote(NeoApp.assets.EXCLUDE_CACHE_FILE)}"
-                    }
-
-                    val cmd = "sh $qTarScript extract $utilBoxQ $options ${quote(targetDir)}"
-
-                    Timber.i("SHELL: $cmd")
-
-                    val (code, err) = runAsRootPipeInCollectErr(archiveStream, cmd)
-
-                    //---------- ignore error code, because sockets may trigger it
-                    // if (err != "") {
-                    //     Timber.i(err)
-                    //     if (code != 0)
-                    //         throw ScriptException(err)
-                    // }
-                    //---------- instead look at error output and ignore some of the messages
-                    if (code != 0)
-                        Timber.i("tar returns: code $code: $err")
-                    val errLines = err
-                        .split("\n")
-                        .filterNot { line ->
-                            line.isBlank()
-                                    || line.contains("tar: unknown file type") // e.g. socket 140000
-                                    || line.contains("tar: had errors") // summary at the end
-                        }
-                    if (errLines.isNotEmpty()) {
-                        val errFiltered = errLines.joinToString("\n")
-                        Timber.i(errFiltered)
-                        if (code != 0)
-                            throw ScriptException(errFiltered)
-                    }
-                }
-            } catch (e: ShellPipeInFailedException) {
-                // the archive stream broke while it was piped into tar
-                Timber.e("$dataType: reading $archive failed: ${e.message}")
-                if (e.err.isNotBlank())
-                    Timber.e("$dataType: tar reported: ${e.err}")
-                throw RestoreFailedException(
-                    if (isEncrypted && e.feedError.isCryptoError()) CANNOT_DECRYPT_MESSAGE
-                    else "Could not read the backup archive $archive: ${e.feedError.message}",
-                    e
-                )
-            } catch (e: ShellCommandFailedException) {
-                val error = extractErrorMessage(e.shellResult)
-                throw RestoreFailedException(
-                    "Could not restore a file due to a failed root command for $targetDir: $error",
-                    e
-                )
-            } catch (e: FileNotFoundException) {
-                throw RestoreFailedException("Backup archive at $archive is missing", e)
-            } catch (e: IOException) {
-                throw RestoreFailedException(
-                    "Could not read the input file or write an output file due to IOException: $e",
-                    e
-                )
-            }
-        }
-    }
-
-    @Throws(RestoreFailedException::class, CryptoSetupException::class)
-    fun genericRestoreFromArchive(
-        dataType: String,
-        archive: StorageFile,
-        targetPath: String,
-        isCompressed: Boolean,
-        compressionType: String?,
-        isEncrypted: Boolean,
-        iv: ByteArray?,
-        cachePath: File?,
-        forceOldVersion: Boolean = false,
-    ) {
-        Timber.i("${NeoApp.NB.packageName} -> $targetPath")
-        if (!forceOldVersion && pref_restoreTarCmd.value) {
-            return genericRestoreFromArchiveTarCmd(
-                dataType,
-                archive,
-                targetPath,
-                isCompressed,
-                compressionType,
-                isEncrypted,
-                iv
-            )
-        } else {
-            return genericRestoreFromArchiveTarApi(
-                dataType,
-                archive,
-                targetPath,
-                isCompressed,
-                compressionType,
-                isEncrypted,
-                iv,
-                cachePath,
-                forceOldVersion
-            )
+            // Never recursively delete an undo directory on failure.
+            runCatching { staged.deleteRecursive() }
+            runCatching { if (undo.exists() && shell.suGetDirectoryContents(undo).isEmpty()) undo.delete() }
         }
     }
 

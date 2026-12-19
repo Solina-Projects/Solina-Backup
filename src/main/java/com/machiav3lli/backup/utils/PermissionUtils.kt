@@ -23,19 +23,6 @@ import androidx.core.net.toUri
 
 // Getters
 
-val Context.allPermissionsGranted: Boolean
-    get() {
-        val powerManager: PowerManager = get(PowerManager::class.java)
-        return hasStoragePermissions &&
-                isStorageDirSetAndOk &&
-                checkSMSMMSPermission &&
-                checkCallLogsPermission &&
-                checkContactsPermission &&
-                checkUsageStatsPermission &&
-                postNotificationsPermission &&
-                checkBatteryOptimization(powerManager)
-    }
-
 val Context.hasStoragePermissions: Boolean
     get() = when {
         Android.minSDK(Build.VERSION_CODES.R) ->

@@ -48,7 +48,7 @@ import com.machiav3lli.backup.utils.StorageLocationNotConfiguredException
 import com.machiav3lli.backup.utils.SystemUtils
 import com.machiav3lli.backup.utils.calcRuntimeDiff
 import com.machiav3lli.backup.utils.extensions.Android
-import com.machiav3lli.backup.utils.extensions.takeUntilSignal
+import kotlinx.coroutines.flow.first
 import com.machiav3lli.backup.utils.filterPackages
 import com.machiav3lli.backup.utils.getInstalledPackageList
 import com.machiav3lli.backup.utils.showNotification
@@ -156,7 +156,6 @@ class ScheduleWork(
 
     private suspend fun processSchedule(name: String, now: Long): Boolean =
         coroutineScope {
-            val finishSignal = MutableStateFlow(false)
             val schedule = scheduleRepo.getSchedule(scheduleId) ?: return@coroutineScope false
 
             val selectedItems = getFilteredPackages(schedule)
@@ -174,11 +173,6 @@ class ScheduleWork(
             val batchName = WorkHandler.getBatchName(name, now)
             get<WorkHandler>(WorkHandler::class.java).beginBatch(batchName)
 
-            var errors = ""
-            var resultsSuccess = true
-            var finished = 0
-            val queued = selectedItems.size
-
             val workJobs = selectedItems.map { packageName ->
                 val oneTimeWorkRequest = AppActionWork.Request(
                     packageName = packageName,
@@ -190,54 +184,12 @@ class ScheduleWork(
                 )
                 worksList.add(oneTimeWorkRequest)
 
-                if (inputData.getBoolean(EXTRA_PERIODIC, false))
-                    scheduleRepo.update(schedule.copy(timePlaced = now))
-
                 async {
-                    get<WorkManager>(WorkManager::class.java).getWorkInfoByIdFlow(oneTimeWorkRequest.id)
-                        .takeUntilSignal(finishSignal)
-                        .collectLatest { workInfo ->
-                            when (workInfo?.state) {
-                                androidx.work.WorkInfo.State.SUCCEEDED,
-                                androidx.work.WorkInfo.State.FAILED,
-                                androidx.work.WorkInfo.State.CANCELLED -> {
-                                    finished++
-                                    val succeeded =
-                                        workInfo.outputData.getBoolean("succeeded", false)
-                                    val packageLabel =
-                                        workInfo.outputData.getString("packageLabel") ?: ""
-                                    val error = workInfo.outputData.getString("error") ?: ""
-
-                                    if (error.isNotEmpty()) {
-                                        errors = "$errors$packageLabel: ${
-                                            LogsHandler.handleErrorMessages(
-                                                context,
-                                                error
-                                            )
-                                        }\n"
-                                    }
-                                    resultsSuccess = resultsSuccess && succeeded
-
-                                    if (finished >= queued) {
-                                        finishSignal.update { true }
-                                        endSchedule(name, "all jobs finished")
-                                        selectedItems.fastForEach {
-                                            packageRepo.updatePackage(it)
-                                        }
-                                    }
-                                }
-
-                                else                                   -> {
-                                    if (finished >= queued) {
-                                        finishSignal.update { true }
-                                        endSchedule(name, "all jobs finished")
-                                        selectedItems.fastForEach {
-                                            packageRepo.updatePackage(it)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    val info = get<WorkManager>(WorkManager::class.java)
+                        .getWorkInfoByIdFlow(oneTimeWorkRequest.id)
+                        .first { it?.state?.isFinished == true }
+                    info != null && info.state == androidx.work.WorkInfo.State.SUCCEEDED &&
+                        info.outputData.getBoolean("succeeded", false)
                 }
             }
 
@@ -246,9 +198,14 @@ class ScheduleWork(
                     get<WorkManager>(WorkManager::class.java)
                         .beginWith(worksList)
                         .enqueue()
-                    workJobs.awaitAll()
-                    true
+                    val outcomes = workJobs.awaitAll()
+                    endSchedule(name, "all jobs finished")
+                    selectedItems.fastForEach { packageRepo.updatePackage(it) }
+                    if (inputData.getBoolean(EXTRA_PERIODIC, false))
+                        scheduleRepo.update(schedule.copy(timePlaced = now))
+                    outcomes.all { it }
                 } else {
+                    workJobs.forEach { it.cancel() }
                     endSchedule(name, "duplicate detected")
                     false
                 }

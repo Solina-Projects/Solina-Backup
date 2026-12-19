@@ -589,8 +589,19 @@ class WorkHandler(
                         )
 
                         if (remaining <= 0) {
-                            if (batch.nFinished == 0)
+                            if (batch.nFinished == 0) {
                                 workHandler.endBatch(batchName)
+                                // hand the finished batch to Svix: signing, retries
+                                // and the delivery log are its job from here on
+                                get<WebhookHandler>(WebhookHandler::class.java).batchFinished(
+                                    batch = batchName,
+                                    startedAt = batch.startTime,
+                                    finishedAt = batch.endTime,
+                                    succeeded = succeeded,
+                                    failed = failed,
+                                    canceled = canceled,
+                                )
+                            }
                             batch.nFinished += 1
                         }
                     }

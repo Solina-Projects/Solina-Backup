@@ -47,6 +47,8 @@ fun AppTheme(
 
             else -> staticColorScheme
         },
+        // One type family for Persian and Latin, with Persian-safe line heights.
+        typography = SolinaTypography,
         content = content
     )
 }

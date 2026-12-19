@@ -41,6 +41,28 @@ fun BackupDialogUI(
     openDialogCustom: MutableState<Boolean>,
     onAction: (mode: Int) -> Unit,
 ) {
+    if (com.machiav3lli.backup.manager.handler.ShellHandler.isLikeRoot != true) {
+        if (!appPackage.isSpecial && appPackage.packageInfo is AppInfo) {
+            ActionsDialogUI(
+                titleText = appPackage.packageLabel,
+                messageText = stringResource(R.string.solina_apk_only),
+                onDismiss = { openDialogCustom.value = false },
+                primaryText = stringResource(R.string.solina_backup_now),
+                primaryAction = { onAction(MODE_APK) }
+            )
+            return
+        }
+        if (!com.machiav3lli.backup.manager.handler.RootAccess.canBackup(
+                appPackage.isSpecial, appPackage.packageName, MODE_DATA, false)) {
+        ActionsDialogUI(
+            titleText = appPackage.packageLabel,
+            messageText = stringResource(R.string.solina_needs_root),
+            onDismiss = { openDialogCustom.value = false },
+            primaryText = stringResource(R.string.dialog_ok)
+        )
+        return
+        }
+    }
     val modePairs = mutableMapOf<Int, String>()
     val possibleModes = batchModesSequence.toMutableList()
 

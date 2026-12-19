@@ -6,7 +6,7 @@
  *
  * Every public function here tries the Rust engine first and falls back to
  * the pure-JVM implementation in SolinaFallback when the native library is
- * missing, fails to load, or a native call returns null/false. A missing
+ * missing or fails to load. Rejections are final. A missing
  * libsolina_core.so can therefore never crash the app or break a backup.
  *
  * NOTE: BLAKE3 has no JVM fallback (no blake3 in the JDK) — blake3File()
@@ -105,49 +105,37 @@ object SolinaNative {
      * Output layout is identical in Rust and Kotlin: nonce(12) || ciphertext+tag.
      */
     fun aesEncryptFile(input: String, output: String, keyHex: String): Boolean {
-        if (available && runCatching { nativeAesEncryptFile(input, output, keyHex) }.getOrDefault(false)) {
-            return true
-        }
+        if (available) return runCatching { nativeAesEncryptFile(input, output, keyHex) }.getOrDefault(false)
         return SolinaFallback.aesEncryptFile(File(input), File(output), keyHex)
     }
 
     /** AES-256-GCM decrypt a file written by [aesEncryptFile]. */
     fun aesDecryptFile(input: String, output: String, keyHex: String): Boolean {
-        if (available && runCatching { nativeAesDecryptFile(input, output, keyHex) }.getOrDefault(false)) {
-            return true
-        }
+        if (available) return runCatching { nativeAesDecryptFile(input, output, keyHex) }.getOrDefault(false)
         return SolinaFallback.aesDecryptFile(File(input), File(output), keyHex)
     }
 
     /** Create a ZIP (deflate) archive holding `files` (stored by file name). */
     fun zipCreate(zipPath: String, files: List<String>): Boolean {
-        if (available && runCatching { nativeZipCreate(zipPath, files.toTypedArray()) }.getOrDefault(false)) {
-            return true
-        }
+        if (available) return runCatching { nativeZipCreate(zipPath, files.toTypedArray()) }.getOrDefault(false)
         return SolinaFallback.zipCreate(File(zipPath), files.map(::File))
     }
 
     /** Extract a ZIP archive into `destDir`. */
     fun zipExtract(zipPath: String, destDir: String): Boolean {
-        if (available && runCatching { nativeZipExtract(zipPath, destDir) }.getOrDefault(false)) {
-            return true
-        }
+        if (available) return runCatching { nativeZipExtract(zipPath, destDir) }.getOrDefault(false)
         return SolinaFallback.zipExtract(File(zipPath), File(destDir))
     }
 
     /** Create a TAR.GZ archive holding `files` (stored by file name). */
     fun tarCreate(tarPath: String, files: List<String>): Boolean {
-        if (available && runCatching { nativeTarCreate(tarPath, files.toTypedArray()) }.getOrDefault(false)) {
-            return true
-        }
+        if (available) return runCatching { nativeTarCreate(tarPath, files.toTypedArray()) }.getOrDefault(false)
         return SolinaFallback.tarCreate(File(tarPath), files.map(::File))
     }
 
     /** Extract a TAR.GZ archive into `destDir`. */
     fun tarExtract(tarPath: String, destDir: String): Boolean {
-        if (available && runCatching { nativeTarExtract(tarPath, destDir) }.getOrDefault(false)) {
-            return true
-        }
+        if (available) return runCatching { nativeTarExtract(tarPath, destDir) }.getOrDefault(false)
         return SolinaFallback.tarExtract(File(tarPath), File(destDir))
     }
 
@@ -165,9 +153,7 @@ object SolinaNative {
      * False when any file is missing or its hash mismatches.
      */
     fun verifyManifest(manifestJson: String): Boolean {
-        if (available && runCatching { nativeVerifyManifest(manifestJson) }.getOrDefault(false)) {
-            return true
-        }
-        return SolinaFallback.verifyManifest(manifestJson)
+        return SolinaFallback.verifyManifest(manifestJson) &&
+            (!available || runCatching { nativeVerifyManifest(manifestJson) }.getOrDefault(false))
     }
 }

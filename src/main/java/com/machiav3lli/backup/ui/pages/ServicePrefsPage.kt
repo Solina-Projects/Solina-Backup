@@ -85,6 +85,7 @@ fun LazyListScope.servicePrefGroups(onPrefDialog: (PrefDelegate<out Any>) -> Uni
         pref_restorePermissions,
         pref_numBackupRevisions,
         pref_enableStorageCheck,
+        pref_homePeriodicBackup,
         pref_compressionType,
         pref_compressionLevel,
         pref_enableSessionInstaller,
@@ -139,6 +140,7 @@ val pref_pgpPasscode: PrefString get() = neoPrefs.pgpPasscode
 val pref_restorePermissions: PrefBoolean get() = neoPrefs.restorePermissions
 val pref_numBackupRevisions: PrefInt get() = neoPrefs.numBackupRevisions
 val pref_enableStorageCheck: PrefBoolean get() = neoPrefs.enableStorageCheck
+val pref_homePeriodicBackup: PrefBoolean get() = neoPrefs.homePeriodicBackup
 val pref_compressionType: PrefList get() = neoPrefs.compressionType
 val pref_compressionLevel: PrefInt get() = neoPrefs.compressionLevel
 val pref_enableSessionInstaller: PrefBoolean get() = neoPrefs.enableSessionInstaller

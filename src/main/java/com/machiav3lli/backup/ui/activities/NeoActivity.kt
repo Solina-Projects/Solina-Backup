@@ -64,7 +64,6 @@ import com.machiav3lli.backup.data.repository.SelectionsRepository
 import com.machiav3lli.backup.manager.handler.BackupsHandler
 import com.machiav3lli.backup.manager.handler.LogsHandler
 import com.machiav3lli.backup.manager.handler.LogsHandler.Companion.unexpectedException
-import com.machiav3lli.backup.manager.handler.ShellHandler
 import com.machiav3lli.backup.manager.handler.WorkHandler
 import com.machiav3lli.backup.manager.tasks.AppActionWork
 import com.machiav3lli.backup.manager.tasks.ScheduleWork
@@ -79,13 +78,12 @@ import com.machiav3lli.backup.ui.navigation.AppNavDisplay
 import com.machiav3lli.backup.ui.navigation.NavItem
 import com.machiav3lli.backup.ui.navigation.NavRoute
 import com.machiav3lli.backup.ui.navigation.navigateUnique
-import com.machiav3lli.backup.ui.pages.RootMissing
 import com.machiav3lli.backup.ui.pages.SplashPage
 import com.machiav3lli.backup.ui.pages.persist_pageOnboarded
 import com.machiav3lli.backup.ui.pages.pref_neoTheme
 import com.machiav3lli.backup.utils.SystemUtils
 import com.machiav3lli.backup.utils.TraceUtils.classAndId
-import com.machiav3lli.backup.utils.allPermissionsGranted
+import com.machiav3lli.backup.utils.isStorageDirSetAndOk
 import com.machiav3lli.backup.utils.altModeToMode
 import com.machiav3lli.backup.utils.isBiometricLockAvailable
 import com.machiav3lli.backup.utils.isBiometricLockEnabled
@@ -180,15 +178,6 @@ class NeoActivity : BaseActivity() {
 
         if (doIntent(intent, "beforeContent"))
             return
-
-        if (!ShellHandler.checkRootEquivalent()) {
-            setContent {
-                AppTheme {
-                    RootMissing(this::finishAffinity)
-                }
-            }
-            return
-        }
 
         setContent {
 
@@ -543,7 +532,7 @@ class NeoActivity : BaseActivity() {
 
     fun resumeMain() {
         when {
-            allPermissionsGranted && persist_pageOnboarded.value > 2 && this::navStack.isInitialized
+            isStorageDirSetAndOk && persist_pageOnboarded.value > 2 && this::navStack.isInitialized
                  -> launchMain()
 
             else -> navStack.navigateUnique(NavRoute.Onboarding)

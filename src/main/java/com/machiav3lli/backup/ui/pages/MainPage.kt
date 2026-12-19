@@ -177,11 +177,15 @@ fun MainPage(
                             }
 
                             else                          -> {
-                                RoundButton(
-                                    icon = Phosphor.MagnifyingGlass,
-                                    description = stringResource(id = R.string.search),
-                                    onClick = { searchExpanded.value = true }
-                                )
+                                // Search only filters the app list, so it is
+                                // pointless on the Home overview.
+                                if (currentPage.destination != NavItem.Home.destination) {
+                                    RoundButton(
+                                        icon = Phosphor.MagnifyingGlass,
+                                        description = stringResource(id = R.string.search),
+                                        onClick = { searchExpanded.value = true }
+                                    )
+                                }
                                 RefreshButton { activity.refreshPackagesAndBackups() }
                                 RoundButton(
                                     description = stringResource(id = R.string.prefs_title),

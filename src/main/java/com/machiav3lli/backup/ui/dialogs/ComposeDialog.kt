@@ -7,11 +7,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -20,7 +21,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.machiav3lli.backup.R
 import com.machiav3lli.backup.data.dbs.entity.PackageInfo
@@ -29,17 +29,40 @@ import com.machiav3lli.backup.ui.compose.component.DialogPositiveButton
 import com.machiav3lli.backup.ui.compose.icons.Phosphor
 import com.machiav3lli.backup.ui.compose.icons.phosphor.ArchiveTray
 import com.machiav3lli.backup.ui.compose.icons.phosphor.ClockCounterClockwise
+import com.machiav3lli.backup.ui.compose.theme.Sizes
+import com.machiav3lli.backup.ui.compose.theme.Spacing
 
+/**
+ * The one dialog container of the app.
+ *
+ * It is a Material 3 [BasicAlertDialog], so the container, its shape and its
+ * tonal surface come from the theme instead of from a hand-rolled Card. The
+ * width is owned here: 92% of the window on a phone, capped at a comfortable
+ * reading column on tablets, instead of the platform's arbitrary default.
+ * Dialog content must therefore be *content only* — a Card inside would be a
+ * card inside a card.
+ */
 @Composable
 fun BaseDialog(
     onDismiss: () -> Unit,
     dialogUI: @Composable () -> Unit,
 ) {
-    Dialog(
+    BasicAlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth(0.92f)
+            .widthIn(max = Sizes.contentMaxWidth),
     ) {
-        dialogUI()
+        // BasicAlertDialog draws no container of its own: without this Surface
+        // the content floats directly on the dimmed scrim.
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+        ) {
+            dialogUI()
+        }
     }
 }
 
@@ -56,64 +79,48 @@ fun ActionsDialogUI(
 ) {
     val scrollState = rememberScrollState()
 
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        modifier = Modifier.padding(8.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
+    Column(
+        modifier = Modifier.padding(horizontal = Spacing.xl, vertical = Spacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
+        Text(text = titleText, style = MaterialTheme.typography.titleLarge)
         Column(
-            modifier = Modifier.padding(vertical = 16.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .verticalScroll(scrollState)
+                .fillMaxWidth()
+                .weight(1f, false)
         ) {
-            Text(text = titleText, style = MaterialTheme.typography.titleLarge)
-            Column(
-                modifier = Modifier
-                    .verticalScroll(scrollState)
-                    .fillMaxWidth()
-                    .weight(1f, false)
-            ) {
-                Text(
-                    modifier = Modifier.fillMaxWidth(),
-                    text = messageText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            Text(
+                modifier = Modifier.fillMaxWidth(),
+                text = messageText,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+            )
+        }
 
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-            ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.sm),
+        ) {
+            DialogNegativeButton(
+                text = stringResource(id = R.string.dialogCancel),
+                onClick = onDismiss
+            )
+            Spacer(Modifier.weight(1f))
+            if (secondaryAction != null && secondaryText.isNotEmpty()) {
                 DialogNegativeButton(
-                    text = stringResource(id = R.string.dialogCancel),
-                    onClick = onDismiss
-                )
-                Spacer(Modifier.weight(1f))
-                if (secondaryAction != null && secondaryText.isNotEmpty()) {
-                    DialogNegativeButton(
-                        text = secondaryText,
-                    ) {
-                        secondaryAction()
-                        onDismiss()
-                    }
-                    Spacer(Modifier.requiredWidth(8.dp))
-                }
-                if (primaryIcon != null) DialogPositiveButton(
-                    text = primaryText,
-                    icon = primaryIcon,
+                    text = secondaryText,
                 ) {
-                    primaryAction()
+                    secondaryAction()
                     onDismiss()
                 }
-                else DialogPositiveButton(text = primaryText) {
-                    primaryAction()
-                    onDismiss()
-                }
+                Spacer(Modifier.requiredWidth(Spacing.sm))
+            }
+            DialogPositiveButton(text = primaryText, icon = primaryIcon) {
+                primaryAction()
+                onDismiss()
             }
         }
     }

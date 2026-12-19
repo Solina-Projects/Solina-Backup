@@ -14,6 +14,7 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
+import com.machiav3lli.backup.ui.compose.theme.Motion
 import com.machiav3lli.backup.ui.pages.EncryptionPage
 import com.machiav3lli.backup.ui.pages.LockPage
 import com.machiav3lli.backup.ui.pages.LogsPage
@@ -109,14 +110,14 @@ inline fun <reified K : NavRoute> EntryProviderScope<NavRoute>.slideInEntry(
 ) {
     entry<K>(
         metadata = metadata + NavDisplay.transitionSpec {
-            slideInHorizontally(tween(600)) { it } togetherWith
-                    slideOutHorizontally(tween(600)) { -it }
+            slideInHorizontally(Motion.screen()) { it } togetherWith
+                    slideOutHorizontally(Motion.screen()) { -it }
         } + NavDisplay.popTransitionSpec {
-            slideInHorizontally(tween(600)) { -it } togetherWith
-                    slideOutHorizontally(tween(600)) { it }
+            slideInHorizontally(Motion.screen()) { -it } togetherWith
+                    slideOutHorizontally(Motion.screen()) { it }
         } + NavDisplay.predictivePopTransitionSpec {
-            slideInHorizontally(tween(600)) { -it } togetherWith
-                    slideOutHorizontally(tween(600)) { it }
+            slideInHorizontally(Motion.screen()) { -it } togetherWith
+                    slideOutHorizontally(Motion.screen()) { it }
         }
     ) {
         content(it)

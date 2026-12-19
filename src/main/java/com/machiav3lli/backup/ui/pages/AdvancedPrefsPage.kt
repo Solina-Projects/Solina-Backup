@@ -80,7 +80,6 @@ fun AdvancedPrefsPage() {
 
     val prefs = persistentListOf(
         pref_enableSpecialBackups,
-        pref_disableVerification,
         pref_giveAllPermissions,
         pref_allowDowngrade,
         pref_useExactAlarm,

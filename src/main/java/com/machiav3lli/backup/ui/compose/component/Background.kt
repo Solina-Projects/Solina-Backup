@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -184,10 +185,14 @@ fun BusyBackgroundColor(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Color.Gray.copy(alpha = 0.3f)
+                    MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f)
                 ),
             contentAlignment = Alignment.Center
         ) {
+            // A grey veil with nothing in it read like a frozen screen.
+            CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 

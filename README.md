@@ -30,6 +30,16 @@ attribution are kept intact — see [Attribution](#attribution) below.
   packages (Wi-Fi, wallpaper, accounts, bluetooth).
 - **Encryption** — optional AES-256 backup encryption (password in settings).
 
+## Recovery
+
+1. Choose a writable location outside source albums. Grant both photo and video access. Keep internal space for the largest file and its encrypted copy.
+2. Check the privacy label and keep the export password separately. Earlier unencrypted exports stay readable.
+3. Retry after fixing permissions or space. Repeating a media run reads the sources and reuses matching objects.
+4. To migrate media, copy the entire `SolinaBackup-media` folder, including its indexes. Select the parent folder as the backup root. Use Photos and videos → Media history and recovery. Restored files are readable in a new folder. Multiple snapshots may share one object.
+5. For contacts, pick the VCF or encrypted export, review the count and confirm insertion. The importer may duplicate existing entries. The system JSON is a report. App private data requires root.
+
+New password-protected app archives use a SOLINAKDF2 header with a separate nonce for each archive. Use this build or a compatible newer reader. Legacy headers and headerless archives remain supported. Test recovery on a separate profile or device. Preserve any `.solina-restore-*` directories after an interrupted restore.
+
 ## The Rust core
 
 `rust/solina-core` (crate `solina_core`, edition 2021) implements the hot paths
@@ -39,15 +49,14 @@ in Rust and exposes them to Kotlin through JNI (`SolinaNative.kt`):
 |---|---|
 | `sha256File` / `sha256Bytes` | integrity hashes of exports and manifests |
 | `blake3File` | BLAKE3 file hashing |
-| `aesEncryptFile` / `aesDecryptFile` | AES-256-GCM file encryption (nonce prepended) |
+| `aesEncryptFile` / `aesDecryptFile` | AES-256-GCM file encryption (chunked SLIN1, legacy read support) |
 | `zipCreate` / `zipExtract` | ZIP (deflate) archives |
 | `tarCreate` / `tarExtract` | TAR.GZ archives |
 | `copyFileWithHash` | fast copy returning the SHA-256 of the copy |
 | `verifyManifest` | manifest JSON verification (hashes present, files exist) |
 
 **Kotlin fallback:** every Rust call has a pure-JVM equivalent in
-`SolinaFallback.kt` (MessageDigest, `javax.crypto`, `java.util.zip`, a minimal
-ustar reader/writer) with byte-identical formats, so a missing
+`SolinaFallback.kt` (MessageDigest, `javax.crypto`, `java.util.zip`, Apache Commons Compress) with interoperable formats, so a missing
 `libsolina_core.so` can never crash the app or break a backup. The only
 exception is BLAKE3, which has no JDK equivalent — `blake3File()` returns
 null without the native library.

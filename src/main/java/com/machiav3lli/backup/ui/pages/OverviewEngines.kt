@@ -17,6 +17,7 @@
  */
 package com.machiav3lli.backup.ui.pages
 
+import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
@@ -31,12 +32,16 @@ import android.provider.Settings
 import android.provider.Telephony
 import android.text.format.Formatter
 import com.machiav3lli.backup.NeoApp
+import com.machiav3lli.backup.R
 import com.machiav3lli.backup.SolinaNative
 import com.machiav3lli.backup.data.entity.Package
 import com.machiav3lli.backup.data.entity.StorageFile
 import com.machiav3lli.backup.utils.backupDirConfigured
 import com.machiav3lli.backup.utils.extensions.Android
+import com.machiav3lli.backup.utils.extensions.localizedDigits
 import java.io.File
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Date
@@ -89,21 +94,62 @@ data class ExportResult(
     val verified: Boolean = false,
 )
 
-/** Escape a string for inclusion in a JSON string literal. */
-private fun jsonEscape(value: String): String =
-    value.replace("\\", "\\\\").replace("\"", "\\\"")
-        .replace("\n", "\\n").replace("\r", "\\r")
+internal fun exportKey(password: String): ByteArray {
+    val salt = "SolinaBackup/v1".toByteArray(Charsets.UTF_8)
+    val spec = PBEKeySpec(password.toCharArray(), salt, 310_000, 256)
+    val key = SecretKeyFactory.getInstance("PBKDF2withHmacSHA256").generateSecret(spec).encoded
+    return key
+}
 
-/**
- * Verify a Solina export manifest against the files on disk.
- * `manifestJson` uses absolute paths (as written by [copyMediaToBackup]);
- * verification hashes each file with the Rust engine (Kotlin fallback).
- */
+internal fun exportPassword(): String? {
+    val password = pref_password.value.takeIf { it.isNotBlank() }
+    check(password != null || pref_encryption_mode.value == com.machiav3lli.backup.ENCRYPTION.NONE.ordinal) {
+        "A password is required for private Home exports"
+    }
+    return password
+}
+
+fun decryptExportFile(encFile: File, output: File): Boolean {
+    val password = exportPassword() ?: return false
+    val key = exportKey(password)
+    val header = ByteArray(7)
+    encFile.inputStream().use { it.read(header) }
+    if (header.decodeToString() == "SLMETA1") {
+        output.writeBytes(openDocument(encFile.readBytes(), key))
+        return true
+    }
+    return SolinaNative.aesDecryptFile(encFile.absolutePath, output.absolutePath,
+        key.joinToString("") { "%02x".format(it) })
+}
+
 fun verifyExportManifest(manifestJson: String): Boolean =
     SolinaNative.verifyManifest(manifestJson)
 
 fun formatBytes(context: Context, bytes: Long): String =
     Formatter.formatFileSize(context, bytes)
+
+/**
+ * Maps an engine failure to a localized sentence. A raw `it.message`
+ * ("could not write contacts-… vcf", "cannot open content://…") must never
+ * reach the UI: it is English, technical and often untranslatable.
+ */
+fun solinaErrorText(context: Context, error: Throwable): String = when {
+    error is SecurityException ->
+        context.getString(R.string.solina_error_permission)
+
+    error.message == "backup location not configured" ->
+        context.getString(R.string.solina_error_no_location)
+
+    error.message?.startsWith("could not write") == true ->
+        context.getString(R.string.solina_error_write)
+
+    error.message?.contains("files failed to copy") == true ->
+        context.getString(R.string.solina_partial_media, error.message?.substringBefore(' ')?.toIntOrNull() ?: 1)
+
+    error.message == "No accessible media" -> context.getString(R.string.solina_empty_media)
+
+    else -> context.getString(R.string.solina_error_generic)
+}
 
 /** Jalali (Persian) date when the device locale is Persian, Gregorian otherwise. */
 fun formatBackupDate(epochMillis: Long): String {
@@ -120,7 +166,7 @@ fun formatBackupDate(epochMillis: Long): String {
             val day = cal.get(android.icu.util.Calendar.DATE)
             val time = SimpleDateFormat("HH:mm", Locale("fa"))
                 .format(Date(epochMillis))
-            "%04d/%02d/%02d %s".format(year, month, day, time)
+            "%04d/%02d/%02d %s".format(year, month, day, time).localizedDigits()
         } catch (_: Throwable) {
             SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
                 .format(Date(epochMillis))
@@ -132,7 +178,7 @@ fun formatBackupDate(epochMillis: Long): String {
 }
 
 fun timestampFileSuffix(): String =
-    SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+    SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
 
 //------------------------------------------------------------------------------------------ stats
 
@@ -263,7 +309,7 @@ fun queryMediaStats(context: Context): Pair<Int?, Long?> {
 
 fun computeCategoryStats(context: Context, packages: List<Package>): CategoryStats {
     val apps = packages.filter { !it.isSpecial }
-    val backupsTotal = packages.sumOf { it.latestBackup?.size ?: 0L }
+    val backupsTotal = apps.sumOf { app -> app.backupList.sumOf { it.size } }
     val apkTotal = apps.sumOf { pkg ->
         runCatching {
             var size = 0L
@@ -335,7 +381,10 @@ private fun statFsVolume(context: Context, dir: File): BackupVolume? {
         val uuid = volume?.uuid
             ?: dir.path.split("/").getOrNull(2)?.takeIf { it.contains("-") }
         val label = runCatching { volume?.getDescription(context) }.getOrNull()
-            ?: if (uuid == null) "Internal storage" else "External storage"
+            ?: context.getString(
+                if (uuid == null) R.string.solina_storage_internal
+                else R.string.solina_storage_external
+            )
         BackupVolume(
             label = label,
             path = dir.path,
@@ -361,19 +410,19 @@ fun currentBackupVolume(context: Context): BackupVolume? {
     val volumes = listBackupVolumes(context)
     if (volumes.isEmpty()) return null
     val configured = runCatching { backupDirConfigured }.getOrNull()
-        ?: return volumes.firstOrNull { !it.isRemovable } ?: volumes.first()
+        ?: return null
     return try {
         val uri = Uri.parse(configured)
         if (uri.scheme == "file") {
-            uri.path?.let { statFsVolume(context, File(it)) } ?: volumes.first()
+            uri.path?.let { statFsVolume(context, File(it)) }
         } else {
             val treeId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
             val uuid = treeId?.substringBefore(":")?.takeIf { it != "primary" }
-            if (uuid == null) volumes.firstOrNull { !it.isRemovable } ?: volumes.first()
-            else volumes.firstOrNull { it.uuid == uuid } ?: volumes.first()
+            if (treeId == null) null else if (uuid == null) volumes.firstOrNull { !it.isRemovable }
+            else volumes.firstOrNull { it.uuid == uuid }
         }
     } catch (_: Throwable) {
-        volumes.first()
+        null
     }
 }
 
@@ -404,6 +453,38 @@ fun exportContactsVCard(context: Context): Result<ExportResult> {
     return try {
         val cr = context.contentResolver
         val cards = StringBuilder()
+        // Preload all phones/emails in one query (avoids N+1 per-contact queries).
+        val phonesByContact = mutableMapOf<String, List<String>>()
+        val emailsByContact = mutableMapOf<String, List<String>>()
+        cr.query(
+            ContactsContract.Data.CONTENT_URI,
+            arrayOf(
+                ContactsContract.Data.CONTACT_ID,
+                ContactsContract.Data.MIMETYPE,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Email.ADDRESS
+            ),
+            "${ContactsContract.Data.MIMETYPE} = ? OR ${ContactsContract.Data.MIMETYPE} = ?",
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE
+            ),
+            null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val cid = c.getString(0)
+                when (c.getString(1)) {
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE ->
+                        c.getString(2)?.let {
+                            phonesByContact[cid] = (phonesByContact[cid] ?: emptyList()) + it
+                        }
+                    ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE ->
+                        c.getString(3)?.let {
+                            emailsByContact[cid] = (emailsByContact[cid] ?: emptyList()) + it
+                        }
+                }
+            }
+        }
         var count = 0
         cr.query(
             ContactsContract.Contacts.CONTENT_URI,
@@ -420,36 +501,11 @@ fun exportContactsVCard(context: Context): Result<ExportResult> {
                 val name = cursor.getString(nameIdx) ?: ""
                 cards.append("BEGIN:VCARD\r\nVERSION:3.0\r\n")
                 cards.append("FN:${vcardEscape(name)}\r\n")
-                cr.query(
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                    arrayOf(
-                        ContactsContract.CommonDataKinds.Phone.NUMBER,
-                        ContactsContract.CommonDataKinds.Phone.TYPE
-                    ),
-                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
-                    arrayOf(id), null
-                )?.use { phones ->
-                    while (phones.moveToNext()) {
-                        val number = phones.getString(0) ?: continue
-                        val type = when (phones.getInt(1)) {
-                            ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE -> "CELL"
-                            ContactsContract.CommonDataKinds.Phone.TYPE_HOME -> "HOME"
-                            ContactsContract.CommonDataKinds.Phone.TYPE_WORK -> "WORK"
-                            else -> "VOICE"
-                        }
-                        cards.append("TEL;TYPE=$type:${vcardEscape(number)}\r\n")
-                    }
+                phonesByContact[id]?.forEach { number ->
+                    cards.append("TEL;TYPE=VOICE:${vcardEscape(number)}\r\n")
                 }
-                cr.query(
-                    ContactsContract.CommonDataKinds.Email.CONTENT_URI,
-                    arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS),
-                    "${ContactsContract.CommonDataKinds.Email.CONTACT_ID} = ?",
-                    arrayOf(id), null
-                )?.use { emails ->
-                    while (emails.moveToNext()) {
-                        val address = emails.getString(0) ?: continue
-                        cards.append("EMAIL:${vcardEscape(address)}\r\n")
-                    }
+                emailsByContact[id]?.forEach { address ->
+                    cards.append("EMAIL:${vcardEscape(address)}\r\n")
                 }
                 cards.append("END:VCARD\r\n")
                 count++
@@ -458,20 +514,146 @@ fun exportContactsVCard(context: Context): Result<ExportResult> {
         val fileName = "contacts-${timestampFileSuffix()}.vcf"
         val dir = root.ensureDirectory("SolinaBackup")
         val bytes = cards.toString().toByteArray()
-        val ok = dir.createFile(fileName, "text/vcard").writeText(cards.toString())
-        if (!ok) return Result.failure(IllegalStateException("could not write $fileName"))
-        // Hash the exact exported bytes with the Rust engine (Kotlin fallback)
-        // and leave a .sha256 sidecar next to the export for later verification.
-        val hash = SolinaNative.sha256Bytes(bytes)
-        runCatching {
-            dir.createFile("$fileName.sha256", "text/plain").writeText("$hash  $fileName\n")
-        }
-        Result.success(ExportResult(count, bytes.size.toLong(), fileName, sha256 = hash))
+        check(count > 0) { "No accessible contacts" }
+        Result.success(saveDocument(dir, fileName, bytes, count))
     } catch (e: SecurityException) {
         Result.failure(e)
     } catch (e: Throwable) {
         Result.failure(e)
     }
+}
+
+//------------------------------------------------------------------------------------------ contacts restore
+
+data class ContactsImportResult(val imported: Int, val skipped: Int)
+
+/** One contact parsed out of a vCard 3.0 export. */
+internal data class ParsedVCard(
+    val name: String,
+    val phones: List<String>,
+    val emails: List<String>,
+)
+
+/**
+ * Parses the FN/N, TEL and EMAIL lines of a vCard 3.0 file. Pure (no Android
+ * provider, no I/O), so the import format is unit-testable on the JVM.
+ */
+internal fun parseVCards(text: String): List<ParsedVCard> {
+    fun esc(s: String) = s.replace("\\;", ";").replace("\\,", ",").replace("\\n", "\n")
+    val cards = mutableListOf<ParsedVCard>()
+    text.split("BEGIN:VCARD").forEach { block ->
+        if (block.isBlank()) return@forEach
+        var name = ""
+        val tels = mutableListOf<String>()
+        val emails = mutableListOf<String>()
+        for (raw in block.lines()) {
+            val line = raw.trim().trimEnd('\r')
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            val key = line.substringBefore(':')
+            val value = esc(line.substringAfter(':'))
+            when {
+                key.equals("FN", true) || key.startsWith("FN;", true) -> name = value
+                key.startsWith("N", true) && name.isEmpty() && !key.startsWith("NOTE", true) ->
+                    name = value.substringBefore(';')
+                key.startsWith("TEL", true) -> if (value.isNotBlank()) tels += value
+                key.startsWith("EMAIL", true) -> if (value.isNotBlank()) emails += value
+            }
+        }
+        if (name.isBlank() && tels.isEmpty() && emails.isEmpty()) return@forEach
+        cards += ParsedVCard(name, tels, emails)
+    }
+    return cards
+}
+
+/**
+ * Parse a simple vCard 3.0 file (FN/N, TEL, EMAIL) and batch-insert contacts
+ * via ContentProviderOperations. Needs READ_CONTACTS + WRITE_CONTACTS.
+ */
+internal fun insertContacts(context: Context, parsed: List<ParsedVCard>): Result<ContactsImportResult> {
+    return try {
+        require(parsed.isNotEmpty())
+        val ops = mutableListOf<ContentProviderOperation>()
+        fun flush() {
+            if (ops.isEmpty()) return
+            context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ArrayList(ops))
+            ops.clear()
+        }
+        parsed.forEach { card ->
+            if (ops.size >= 200) flush()
+            val idx = ops.size
+            ops += ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
+                .build()
+            if (card.name.isNotBlank()) ops += ContentProviderOperation
+                .newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, idx)
+                .withValue(ContactsContract.Data.MIMETYPE,
+                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, card.name)
+                .build()
+            card.phones.forEach { tel -> ops += ContentProviderOperation
+                .newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, idx)
+                .withValue(ContactsContract.Data.MIMETYPE,
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, tel)
+                .build() }
+            card.emails.forEach { mail -> ops += ContentProviderOperation
+                .newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, idx)
+                .withValue(ContactsContract.Data.MIMETYPE,
+                    ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.Email.ADDRESS, mail)
+                .build() }
+        }
+        flush()
+        Result.success(ContactsImportResult(parsed.size, 0))
+    } catch (e: SecurityException) {
+        Result.failure(e)
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+}
+
+/** True when a picked document is an encrypted Solina export (`*.enc`). */
+private fun isEncryptedExport(context: Context, uri: Uri): Boolean {
+    val name = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null
+        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull() ?: uri.lastPathSegment
+    return name?.endsWith(".enc", ignoreCase = true) == true
+}
+
+/**
+ * Imports a picked contacts export. Contacts backups are encrypted in place
+ * when an encryption password is configured, so a picked `*.enc` file is
+ * decrypted with that password first (into the cache directory) and imported
+ * from there; the plain copy never outlives the import.
+ */
+internal fun previewContacts(context: Context, uri: Uri): Result<List<ParsedVCard>> = runCatching {
+    val text = checkNotNull(context.contentResolver.openInputStream(uri)).use { stream ->
+        if (!isEncryptedExport(context, uri)) {
+            stream.bufferedReader().readText()
+        } else {
+            val folder = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "contacts-").toFile()
+            try {
+                val encrypted = File(folder, "picked.enc")
+                val plain = File(folder, "contacts.vcf")
+                encrypted.outputStream().use { stream.copyTo(it) }
+                check(decryptExportFile(encrypted, plain))
+                plain.readText()
+            } finally {
+                folder.deleteRecursively()
+            }
+        }
+    }
+    require(text.contains("BEGIN:VCARD") && text.trimEnd().endsWith("END:VCARD"))
+    parseVCards(text).distinct().also { require(it.isNotEmpty()) }
 }
 
 //------------------------------------------------------------------------------------------ media
@@ -481,6 +663,7 @@ data class MediaItem(
     val displayName: String,
     val mimeType: String?,
     val size: Long,
+    val album: String = "",
 )
 
 /** Lists the same DCIM / Pictures / Movies files the stats count. */
@@ -492,7 +675,8 @@ fun listMediaItems(context: Context): List<MediaItem> {
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.MIME_TYPE,
-            MediaStore.MediaColumns.SIZE
+            MediaStore.MediaColumns.SIZE,
+            if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
         )
         val imageSelection: String?
         val videoSelection: String?
@@ -515,7 +699,7 @@ fun listMediaItems(context: Context): List<MediaItem> {
         cr.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             projection, imageSelection, imageArgs, null
-        )?.use { cursor ->
+        )!!.use { cursor ->
             while (cursor.moveToNext()) {
                 items.add(
                     MediaItem(
@@ -525,7 +709,10 @@ fun listMediaItems(context: Context): List<MediaItem> {
                         ),
                         displayName = cursor.getString(1) ?: "image-${cursor.getLong(0)}.jpg",
                         mimeType = cursor.getString(2),
-                        size = cursor.getLong(3)
+                        size = cursor.getLong(3),
+                        album = cursor.getString(4).orEmpty().let {
+                            if (Build.VERSION.SDK_INT >= 29) it else it.substringBeforeLast('/').substringAfterLast('/')
+                        }
                     )
                 )
             }
@@ -533,7 +720,7 @@ fun listMediaItems(context: Context): List<MediaItem> {
         cr.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             projection, videoSelection, videoArgs, null
-        )?.use { cursor ->
+        )!!.use { cursor ->
             while (cursor.moveToNext()) {
                 items.add(
                     MediaItem(
@@ -543,110 +730,18 @@ fun listMediaItems(context: Context): List<MediaItem> {
                         ),
                         displayName = cursor.getString(1) ?: "video-${cursor.getLong(0)}.mp4",
                         mimeType = cursor.getString(2),
-                        size = cursor.getLong(3)
+                        size = cursor.getLong(3),
+                        album = cursor.getString(4).orEmpty().let {
+                            if (Build.VERSION.SDK_INT >= 29) it else it.substringBeforeLast('/').substringAfterLast('/')
+                        }
                     )
                 )
             }
         }
-    } catch (_: SecurityException) {
-        return emptyList()
-    } catch (_: Throwable) {
-        return emptyList()
+    } catch (e: Exception) {
+        throw e
     }
     return items
-}
-
-/**
- * Real photo/video backup: copies every listed media file into the backup
- * directory ("SolinaBackup-media" folder). Reports progress as (copied, total).
- *
- * Each copied file is hashed with the Rust engine (Kotlin fallback) when the
- * destination is a real file on disk, and a manifest JSON
- * (SolinaBackup-media-manifest-<timestamp>.json) with name/size/SHA-256 per file is
- * written next to the copies and immediately re-verified by re-hashing.
- */
-fun copyMediaToBackup(
-    context: Context,
-    onProgress: (copied: Int, total: Int) -> Unit,
-): Result<ExportResult> {
-    val root = backupRootOrNull()
-        ?: return Result.failure(IllegalStateException("backup location not configured"))
-    return try {
-        val items = listMediaItems(context)
-        val dir = root.ensureDirectory("SolinaBackup-media")
-        var copied = 0
-        var bytes = 0L
-        var failed = 0
-        val manifestEntries = StringBuilder()
-        var allHashed = items.isNotEmpty()
-        items.forEachIndexed { index, item ->
-            try {
-                var name = item.displayName
-                var n = 1
-                while (dir.findFile(name) != null) {
-                    val dot = item.displayName.lastIndexOf('.')
-                    name = if (dot > 0) {
-                        "${item.displayName.substring(0, dot)} ($n)${item.displayName.substring(dot)}"
-                    } else {
-                        "${item.displayName} ($n)"
-                    }
-                    n++
-                }
-                val target = dir.createFile(name, item.mimeType ?: "application/octet-stream")
-                val written = context.contentResolver.openInputStream(item.contentUri)
-                    ?.use { input ->
-                        target.outputStream()?.use { output ->
-                            input.copyTo(output)
-                        } ?: throw IllegalStateException("cannot open ${target.path}")
-                    } ?: throw IllegalStateException("cannot read ${item.contentUri}")
-                bytes += written
-                copied++
-                // Hash the copied file with the Rust engine when the
-                // destination is a real file on disk (file-backed backup dir).
-                val targetPath = target.path?.let { File(it) }
-                    ?.takeIf { it.isFile }?.absolutePath
-                val hash = targetPath?.let { SolinaNative.sha256File(it) }
-                if (hash == null) allHashed = false
-                manifestEntries.append(
-                    "    {\"path\": \"${jsonEscape(targetPath ?: name)}\", " +
-                        "\"name\": \"${jsonEscape(name)}\", " +
-                        "\"size\": $written, " +
-                        "\"sha256\": ${if (hash != null) "\"$hash\"" else "null"}},\n"
-                )
-            } catch (_: Throwable) {
-                failed++
-            }
-            onProgress(index + 1, items.size)
-        }
-        if (copied == 0 && failed > 0)
-            Result.failure(IllegalStateException("$failed files failed to copy"))
-        else {
-            // Write + immediately verify the manifest (only verifiable when
-            // every entry was hashed from a real file path).
-            var verified = false
-            var manifestName = ""
-            if (manifestEntries.isNotEmpty()) {
-                val manifestJson = StringBuilder()
-                    .append("{\n  \"app\": \"Solina Backup\",\n  \"engine\": \"${SolinaNative.engineName()}\",\n")
-                    .append("  \"date\": \"${timestampFileSuffix()}\",\n  \"files\": [\n")
-                    .append(manifestEntries.trimEnd(',', '\n'))
-                    .append("\n  ]\n}\n")
-                    .toString()
-                manifestName = "SolinaBackup-media-manifest-${timestampFileSuffix()}.json"
-                runCatching {
-                    dir.createFile(manifestName, "application/json").writeText(manifestJson)
-                }
-                if (allHashed) {
-                    verified = verifyExportManifest(manifestJson)
-                }
-            }
-            Result.success(
-                ExportResult(copied, bytes, manifestName, verified = verified)
-            )
-        }
-    } catch (e: Throwable) {
-        Result.failure(e)
-    }
 }
 
 //------------------------------------------------------------------------------------------ system
@@ -702,15 +797,7 @@ fun writeSystemSnapshot(context: Context): Result<ExportResult> {
         val text = json.toString()
         val fileName = "system-snapshot-${timestampFileSuffix()}.json"
         val dir = root.ensureDirectory("SolinaBackup")
-        val ok = dir.createFile(fileName, "application/json").writeText(text)
-        if (!ok) return Result.failure(IllegalStateException("could not write $fileName"))
-        // Hash the exact snapshot bytes with the Rust engine (Kotlin fallback)
-        // and leave a .sha256 sidecar next to the export for later verification.
-        val hash = SolinaNative.sha256Bytes(text.toByteArray())
-        runCatching {
-            dir.createFile("$fileName.sha256", "text/plain").writeText("$hash  $fileName\n")
-        }
-        Result.success(ExportResult(1, text.toByteArray().size.toLong(), fileName, sha256 = hash))
+        Result.success(saveDocument(dir, fileName, text.toByteArray(), 1))
     } catch (e: Throwable) {
         Result.failure(e)
     }
