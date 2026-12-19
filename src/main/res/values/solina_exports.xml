@@ -14,4 +14,7 @@
     <string name="solina_restore_folder">Choose recovery location</string>
     <string name="solina_partial_media">%1$d files failed. Retry to reuse verified files and finish this snapshot.</string>
     <string name="solina_empty_media">No accessible media found. Check permissions and albums.</string>
+    <string name="solina_contact_preview">Add %1$d contacts? Existing contacts will be kept and duplicates may appear.</string>
+    <string name="solina_import_confirm">Add contacts</string>
+    <string name="solina_contact_partial">Import interrupted. Check contacts before retrying.</string>
 </resources>

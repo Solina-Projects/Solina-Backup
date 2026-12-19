@@ -570,15 +570,17 @@ internal fun parseVCards(text: String): List<ParsedVCard> {
  * Parse a simple vCard 3.0 file (FN/N, TEL, EMAIL) and batch-insert contacts
  * via ContentProviderOperations. Needs READ_CONTACTS + WRITE_CONTACTS.
  */
-fun importContactsVCard(context: Context, vcfUri: Uri): Result<ContactsImportResult> {
+internal fun insertContacts(context: Context, parsed: List<ParsedVCard>): Result<ContactsImportResult> {
     return try {
-        val text = context.contentResolver.openInputStream(vcfUri)
-            ?.bufferedReader(Charsets.UTF_8)?.readText()
-            ?: return Result.failure(IllegalStateException("cannot read vcf"))
-        val parsed = parseVCards(text)
-        val blocks = text.split("BEGIN:VCARD").count { it.isNotBlank() }
+        require(parsed.isNotEmpty())
         val ops = mutableListOf<ContentProviderOperation>()
+        fun flush() {
+            if (ops.isEmpty()) return
+            context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ArrayList(ops))
+            ops.clear()
+        }
         parsed.forEach { card ->
+            if (ops.size >= 200) flush()
             val idx = ops.size
             ops += ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
                 .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
@@ -606,8 +608,8 @@ fun importContactsVCard(context: Context, vcfUri: Uri): Result<ContactsImportRes
                 .withValue(ContactsContract.CommonDataKinds.Email.ADDRESS, mail)
                 .build() }
         }
-        context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ArrayList(ops))
-        Result.success(ContactsImportResult(parsed.size, blocks - parsed.size))
+        flush()
+        Result.success(ContactsImportResult(parsed.size, 0))
     } catch (e: SecurityException) {
         Result.failure(e)
     } catch (e: Throwable) {
@@ -633,29 +635,27 @@ private fun isEncryptedExport(context: Context, uri: Uri): Boolean {
  * decrypted with that password first (into the cache directory) and imported
  * from there; the plain copy never outlives the import.
  */
-fun importContactsFromPickedUri(
-    context: Context,
-    uri: Uri,
-): Result<ContactsImportResult> {
-    if (!isEncryptedExport(context, uri)) return importContactsVCard(context, uri)
-    val cacheDir = File(context.cacheDir, "solina-restore-${java.util.UUID.randomUUID()}")
-    return try {
-        cacheDir.mkdirs()
-        val stamp = System.currentTimeMillis()
-        val encrypted = File(cacheDir, "picked-$stamp.enc")
-        val plain = File(cacheDir, "picked-$stamp.vcf")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            encrypted.outputStream().use { output -> input.copyTo(output) }
-        } ?: return Result.failure(IllegalStateException("cannot read export"))
-        if (!decryptExportFile(encrypted, plain))
-            return Result.failure(IllegalStateException("cannot decrypt export"))
-        importContactsVCard(context, Uri.fromFile(plain))
-    } catch (e: Throwable) {
-        Result.failure(e)
-    } finally {
-        runCatching { cacheDir.deleteRecursively() }
+internal fun previewContacts(context: Context, uri: Uri): Result<List<ParsedVCard>> = runCatching {
+    val text = checkNotNull(context.contentResolver.openInputStream(uri)).use { stream ->
+        if (!isEncryptedExport(context, uri)) {
+            stream.bufferedReader().readText()
+        } else {
+            val folder = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "contacts-").toFile()
+            try {
+                val encrypted = File(folder, "picked.enc")
+                val plain = File(folder, "contacts.vcf")
+                encrypted.outputStream().use { stream.copyTo(it) }
+                check(decryptExportFile(encrypted, plain))
+                plain.readText()
+            } finally {
+                folder.deleteRecursively()
+            }
+        }
     }
+    require(text.contains("BEGIN:VCARD") && text.trimEnd().endsWith("END:VCARD"))
+    parseVCards(text).distinct().also { require(it.isNotEmpty()) }
 }
+
 //------------------------------------------------------------------------------------------ media
 
 data class MediaItem(

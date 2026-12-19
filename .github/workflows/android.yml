@@ -79,7 +79,10 @@ jobs:
           "$SDKMANAGER" "ndk;27.2.12479018"
 
       - name: Rust unit tests
-        run: cargo test --manifest-path rust/solina-core/Cargo.toml --locked
+        run: |
+          cargo test --manifest-path rust/solina-core/Cargo.toml --locked
+          cargo build --manifest-path rust/solina-core/Cargo.toml --locked
+          test -s rust/solina-core/target/debug/libsolina_core.so
 
       - name: Build Rust core for arm64-v8a + x86_64
         run: |
@@ -93,6 +96,8 @@ jobs:
       # not recorded fails here instead of shipping silently. Lint runs against
       # lint-baseline.xml: the pre-existing debt is frozen, new issues fail.
       - name: Unit tests, screenshot tests, lint + debug APK
+        env:
+          SOLINA_HOST_LIBRARY: ${{ github.workspace }}/rust/solina-core/target/debug/libsolina_core.so
         run: |
           ./gradlew :testDebugUnitTest :verifyRoborazziDebug :lintDebug :assembleDebug --stacktrace || {
             grep 'Error:' build/reports/lint-results-debug.txt || true

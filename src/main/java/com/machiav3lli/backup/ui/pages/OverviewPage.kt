@@ -487,35 +487,41 @@ private fun CategoryDialog(
         }
     }
 
-    // Contacts restore: pick a .vcf (or an encrypted .enc export) and import it.
+    var contactsPreview by remember { mutableStateOf(emptyList<ParsedVCard>()) }
     val contactsRestorePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let { vcfUri ->
-        running = "restore-contacts"
-        result = null
-        scope.launch(Dispatchers.IO) {
-            val outcome = importContactsFromPickedUri(context, vcfUri)
-            withContext(Dispatchers.Main) {
+    ) { uri ->
+        if (uri != null) {
+            running = "preview"
+            contactsPreview = emptyList()
+            result = null
+            scope.launch {
+                val preview = withContext(Dispatchers.IO) { previewContacts(context, uri) }
                 running = null
-                result = outcome.fold(
-                    onSuccess = {
-                        resources.getString(R.string.solina_contacts_imported, it.imported)
-                    },
-                    onFailure = {
-                        resources.getString(R.string.solina_backup_failed, solinaErrorText(context, it))
-                    }
-                )
-                toast(result ?: "")
+                contactsPreview = preview.getOrElse {
+                    result = solinaErrorText(context, it)
+                    emptyList()
+                }
             }
         }
-    } }
-
-    val writeContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) contactsRestorePicker.launch(arrayOf("*/*"))
-        else toast(resources.getString(R.string.solina_no_permission))
     }
 
-    fun runContactsRestore() = writeContacts.launch(Manifest.permission.WRITE_CONTACTS)
+    val writeContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed && contactsPreview.isNotEmpty()) {
+            val contacts = contactsPreview
+            contactsPreview = emptyList()
+            running = "restore-contacts"
+            scope.launch {
+                val outcome = withContext(Dispatchers.IO) { insertContacts(context, contacts) }
+                running = null
+                result = outcome.fold(
+                    onSuccess = { resources.getString(R.string.solina_contacts_imported, it.imported) },
+                    onFailure = { resources.getString(R.string.solina_contact_partial) }
+                )
+                toast(result.orEmpty())
+            }
+        } else toast(resources.getString(R.string.solina_no_permission))
+    }
 
     fun runContactsBackup() {
         running = "contacts"
@@ -723,11 +729,20 @@ private fun CategoryDialog(
                         Text(text = stringResource(R.string.solina_backup_now))
                     }
                     OutlinedButton(
-                        onClick = { runContactsRestore() },
+                        onClick = { contactsRestorePicker.launch(arrayOf("*/*")) },
                         enabled = running == null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(text = stringResource(R.string.solina_contacts_restore))
+                    }
+                    if (contactsPreview.isNotEmpty()) {
+                        Text(stringResource(R.string.solina_contact_preview, contactsPreview.size))
+                        Text(contactsPreview.take(3).joinToString("\n") { it.name })
+                        Button(
+                            onClick = { writeContacts.launch(Manifest.permission.WRITE_CONTACTS) },
+                            enabled = running == null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(stringResource(R.string.solina_import_confirm)) }
                     }
                     Text(
                         text = stringResource(R.string.solina_contacts_restore_hint),

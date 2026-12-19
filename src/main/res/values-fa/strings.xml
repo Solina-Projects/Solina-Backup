@@ -631,4 +631,7 @@
     <string name="solina_restore_folder">انتخاب محل بازیابی</string>
     <string name="solina_partial_media">%1$d فایل ناموفق بود. دوباره اجرا کنید تا نسخه با استفاده از فایل‌های سالم تکمیل شود.</string>
     <string name="solina_empty_media">رسانه‌ای در دسترس نبود. مجوزها و آلبوم‌ها را بررسی کنید.</string>
+    <string name="solina_contact_preview">%1$d مخاطب اضافه شود؟ مخاطبین فعلی حفظ می‌شوند و امکان ایجاد موارد تکراری وجود دارد.</string>
+    <string name="solina_import_confirm">افزودن مخاطبین</string>
+    <string name="solina_contact_partial">ورود مخاطبین متوقف شد. پیش از تلاش دوباره مخاطبین ثبت‌شده را بررسی کنید.</string>
 </resources>
