@@ -54,6 +54,10 @@ object BackupRestoreHelper {
         packageItem: Package,
         backupMode: Int,
     ): ActionResult {
+        if (!RootAccess.canBackup(packageItem.isSpecial, packageItem.packageName, backupMode,
+                ShellHandler.isLikeRoot == true)) {
+            return ActionResult(packageItem, null, context.getString(com.machiav3lli.backup.R.string.solina_needs_root), false)
+        }
         var reBackupMode = backupMode
 
         // Select and prepare the action to use
@@ -90,6 +94,8 @@ object BackupRestoreHelper {
         context: Context, work: AppActionWork?, shellHandler: ShellHandler, appInfo: Package,
         mode: Int, backup: Backup, password: String? = null,
     ): ActionResult {
+        if (ShellHandler.isLikeRoot != true)
+            return ActionResult(appInfo, null, context.getString(com.machiav3lli.backup.R.string.solina_needs_root), false)
         val action: RestoreAppAction = when {
             appInfo.isSpecial -> RestoreSpecialAction(context, work, shellHandler)
             appInfo.isSystem  -> RestoreSystemAppAction(context, work, shellHandler)

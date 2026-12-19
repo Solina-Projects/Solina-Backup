@@ -17,4 +17,7 @@
     <string name="solina_contact_preview">Add %1$d contacts? Existing contacts will be kept and duplicates may appear.</string>
     <string name="solina_import_confirm">Add contacts</string>
     <string name="solina_contact_partial">Import interrupted. Check contacts before retrying.</string>
+    <string name="solina_continue_setup">Continue with current permissions</string>
+    <string name="solina_apk_only">Only the installation files (APK) will be backed up. Private app data requires root.</string>
+    <string name="solina_intro_access">You can back up contacts, photos, videos and readable APKs without root. Choose a backup folder first. Other permissions are optional and can be granted later.</string>
 </resources>

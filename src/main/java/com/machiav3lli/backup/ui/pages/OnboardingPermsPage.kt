@@ -152,6 +152,8 @@ fun OnboardingPermsPage(
                             or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                     context.contentResolver.takePersistableUriPermission(uri, flags)
                     setBackupDir(uri)
+                    com.machiav3lli.backup.NeoApp.backupRoot = null
+                    if (context.isStorageDirSetAndOk) permissionsList.remove(Permission.StorageLocation)
                 }
             }
         }
@@ -233,6 +235,13 @@ fun OnboardingPermsPage(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(8.dp)
     ) {
+        if (Permission.StorageLocation !in permissionsList && permissionsList.isNotEmpty()) {
+            item {
+                androidx.compose.material3.Button(onClick = onNext) {
+                    androidx.compose.material3.Text(stringResource(R.string.solina_continue_setup))
+                }
+            }
+        }
         items(permissionsList.toList(), key = { it.first.nameId }) { (permission, onClick) ->
             PermissionItem(
                 item = permission,
@@ -252,7 +261,7 @@ fun OnboardingPermsPage(
                     onDismiss = { openDialog.value = false },
                     primaryText = stringResource(R.string.dialogOK),
                     primaryAction = {
-                        mainActivity.finishAffinity()
+                        openDialog.value = false
                     },
                 )
 

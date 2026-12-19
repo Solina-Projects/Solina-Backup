@@ -73,6 +73,15 @@ fun RestoreDialogUI(
     openDialogCustom: MutableState<Boolean>,
     onAction: (mode: Int, password: String?) -> Unit,
 ) {
+    if (com.machiav3lli.backup.manager.handler.ShellHandler.isLikeRoot != true) {
+        ActionsDialogUI(
+            titleText = appPackage.packageLabel,
+            messageText = stringResource(R.string.solina_needs_root),
+            onDismiss = { openDialogCustom.value = false },
+            primaryText = stringResource(R.string.dialog_ok)
+        )
+        return
+    }
     var useOwnPassword by remember { mutableStateOf(false) }
     val passwordState = rememberTextFieldState()
     val modePairs = buildMap {

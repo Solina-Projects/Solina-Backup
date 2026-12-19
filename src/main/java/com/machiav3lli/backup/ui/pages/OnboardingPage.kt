@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.machiav3lli.backup.R
 import com.machiav3lli.backup.ui.compose.component.CarouselIndicators
 import com.machiav3lli.backup.ui.compose.component.TopBar
-import com.machiav3lli.backup.utils.allPermissionsGranted
+import com.machiav3lli.backup.utils.isStorageDirSetAndOk
 import kotlinx.coroutines.launch
 
 @Composable
@@ -53,7 +53,7 @@ fun OnboardingPage(onComplete: () -> Unit) {
             }
         }
     ) { paddingValues ->
-        if (context.allPermissionsGranted && persist_pageOnboarded.value > 2)
+        if (context.isStorageDirSetAndOk && persist_pageOnboarded.value > 2)
             onComplete()
         else Column(
             modifier = Modifier
@@ -76,7 +76,7 @@ fun OnboardingPage(onComplete: () -> Unit) {
                     }
 
                     2 -> OnboardingPrefsPage {
-                        animateToPage(3)
+                        persist_pageOnboarded.value = 3
                         onComplete()
                     }
                 }

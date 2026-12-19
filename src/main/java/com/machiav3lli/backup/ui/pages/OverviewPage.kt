@@ -173,7 +173,7 @@ fun OverviewPage(
 
     LaunchedEffect(Unit) {
         launch(Dispatchers.IO) {
-            val root = runCatching { isLikeRoot }.getOrNull()
+            val root = runCatching { isLikeRoot == true }.getOrDefault(false)
             withContext(Dispatchers.Main) { rootMode = root }
         }
         refreshStorage()
@@ -616,7 +616,7 @@ private fun CategoryDialog(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        text = stringResource(R.string.solina_cat_apps_hint),
+                        text = stringResource(if (isRoot) R.string.solina_cat_apps_hint else R.string.solina_apk_only),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Button(onClick = onOpenApps, modifier = Modifier.fillMaxWidth()) {

@@ -155,7 +155,7 @@ open class BackupAppAction(context: Context, work: AppActionWork?, shell: ShellH
             backupBuilder.setIv(iv)
 
             val backupInstanceDir = backupBuilder.backupDir
-            val pauseApp = pref_backupPauseApps.value
+            val pauseApp = pref_backupPauseApps.value && ShellHandler.isLikeRoot == true
             if (pauseApp)
                 pauseApp(type = "backup", wh = When.PRE, packageName = app.packageName)
 

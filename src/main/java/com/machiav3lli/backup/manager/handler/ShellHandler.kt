@@ -818,7 +818,7 @@ class ShellHandler {
             get() {
                 // invalidate cached field if suCommand changes
                 if (field == null || suCommand != checkedCommand) {
-                    field = checkRootEquivalent()
+                    field = runCatching { checkRootEquivalent() }.getOrDefault(false)
                     Timber.i("suCommand = $suCommand => ${if (field == true) "IS like root" else "is NOT like root"}")
                     checkedCommand = suCommand
                 }
@@ -892,6 +892,8 @@ class ShellHandler {
                 Timber.i("----- validateSuCommand: $command")
                 suCommand = command
                 if (tryGainAccessCommand()) {
+                    checkedCommand = command
+                    isLikeRoot = true
                     return true
                 }
                 Timber.w("validateSuCommand failed for: $command")
@@ -922,8 +924,10 @@ class ShellHandler {
                 if (validateSuCommand(tryCommand))
                     return suCommand
             }
-            // fallback to simple libsu
-            suCommand = ""
+            // Keep an ordinary shell for readable files and provider exports.
+            suCommand = "sh"
+            checkedCommand = suCommand
+            isLikeRoot = false
             return suCommand
         }
 

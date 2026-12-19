@@ -146,7 +146,7 @@ fun OnboardingInfoPage(
             }
             item(key = "welcomeMessage") {
                 Text(
-                    text = stringResource(id = R.string.intro_welcome_message),
+                    text = stringResource(id = R.string.solina_intro_access),
                 )
             }
         }

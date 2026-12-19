@@ -634,4 +634,7 @@
     <string name="solina_contact_preview">%1$d مخاطب اضافه شود؟ مخاطبین فعلی حفظ می‌شوند و امکان ایجاد موارد تکراری وجود دارد.</string>
     <string name="solina_import_confirm">افزودن مخاطبین</string>
     <string name="solina_contact_partial">ورود مخاطبین متوقف شد. پیش از تلاش دوباره مخاطبین ثبت‌شده را بررسی کنید.</string>
+    <string name="solina_continue_setup">ادامه با مجوزهای فعلی</string>
+    <string name="solina_apk_only">فقط فایل‌های نصب (APK) ذخیره می‌شوند. پشتیبان‌گیری از داده‌های خصوصی برنامه به روت نیاز دارد.</string>
+    <string name="solina_intro_access">بدون روت می‌توانید از مخاطبین، عکس‌ها، ویدیوها و فایل‌های نصب قابل خواندن بکاپ بگیرید. ابتدا پوشهٔ بکاپ را انتخاب کنید. مجوزهای دیگر اختیاری‌اند و بعداً هم می‌توانید آن‌ها را بدهید.</string>
 </resources>
