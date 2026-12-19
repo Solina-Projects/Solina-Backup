@@ -128,12 +128,25 @@ pub fn aes_encrypt_file(input: &Path, output: &Path, key_hex: &str) -> Result<()
 /// AES-256-GCM decrypt a file written by aes_encrypt_file (chunked format,
 /// also accepts the legacy single-shot "nonce || ciphertext+tag" format).
 pub fn aes_decrypt_file(input: &Path, output: &Path, key_hex: &str) -> Result<(), String> {
+    let mut random = [0u8; 16];
+    getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
+    let tmp = output.with_file_name(format!(".solina-{}", hex::encode(random)));
+    let file = std::fs::OpenOptions::new().create_new(true).write(true)
+        .open(&tmp).map_err(|e| e.to_string())?;
+    let result = decrypt_into(input, file, key_hex).and_then(|_| {
+        std::fs::rename(&tmp, output).map_err(|e| e.to_string())
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
+}
+
+fn decrypt_into(input: &Path, file: File, key_hex: &str) -> Result<(), String> {
     let key = key_from_hex(key_hex)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
-
     let mut reader = BufReader::new(File::open(input).map_err(|e| e.to_string())?);
-    let mut writer = BufWriter::new(File::create(output).map_err(|e| e.to_string())?);
-
+    let mut writer = BufWriter::new(file);
     let mut head = [0u8; 5];
     let mut head_len = 0usize;
     while head_len < 5 {
@@ -164,15 +177,14 @@ pub fn aes_decrypt_file(input: &Path, output: &Path, key_hex: &str) -> Result<()
     // Chunked stream.
     loop {
         let mut header = [0u8; NONCE_LEN + 4];
-        match reader.read_exact(&mut header) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(e.to_string()),
+        if reader.read(&mut header[..1]).map_err(|e| e.to_string())? == 0 {
+            break;
         }
+        reader.read_exact(&mut header[1..]).map_err(|e| e.to_string())?;
         let (nonce_bytes, len_bytes) = header.split_at(NONCE_LEN);
         let len = u32::from_be_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]])
             as usize;
-        if len > CHUNK_SIZE + 16 {
+        if !(16..=CHUNK_SIZE + 16).contains(&len) {
             return Err("chunk length out of range".to_string());
         }
         let mut ct = vec![0u8; len];
@@ -256,7 +268,8 @@ pub fn tar_create(tar_path: &Path, files: &[PathBuf]) -> Result<(), String> {
         tar.append_path_with_name(path, name)
             .map_err(|e| e.to_string())?;
     }
-    tar.finish().map_err(|e| e.to_string())?;
+    let encoder = tar.into_inner().map_err(|e| e.to_string())?;
+    encoder.finish().map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -266,7 +279,24 @@ pub fn tar_extract(tar_path: &Path, dest_dir: &Path) -> Result<(), String> {
     let decoder = GzDecoder::new(file);
     let mut tar = tar::Archive::new(decoder);
     std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
-    tar.unpack(dest_dir).map_err(|e| e.to_string())?;
+    let mut count = 0;
+    for entry in tar.entries().map_err(|e| e.to_string())? {
+        let mut item = entry.map_err(|e| e.to_string())?;
+        let path = item.path().map_err(|e| e.to_string())?.into_owned();
+        if !item.header().entry_type().is_file() || path.components().count() != 1
+            || !matches!(path.components().next(), Some(std::path::Component::Normal(_))) {
+            return Err("unsupported TAR entry".to_string());
+        }
+        let mut output = std::fs::OpenOptions::new().create_new(true).write(true)
+            .open(dest_dir.join(path)).map_err(|e| e.to_string())?;
+        let size = item.size();
+        if io::copy(&mut item, &mut output).map_err(|e| e.to_string())? != size {
+            return Err("short TAR entry".to_string());
+        }
+        count += 1;
+    }
+    if count == 0 { return Err("empty or incomplete TAR".to_string()); }
+    io::copy(&mut tar.into_inner(), &mut io::sink()).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -636,6 +666,27 @@ mod tests {
         aes_decrypt_file(&enc, &dec, &key).unwrap();
         assert_eq!(std::fs::read(&dec).unwrap(), plain);
         assert!(aes_decrypt_file(&enc, &dec, &"cd".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn short_chunk_header_preserves_previous_output() {
+        let dir = tmp_dir("short_chunk");
+        let enc = write_file(&dir, "short.enc", b"SLIN1abc");
+        let dst = write_file(&dir, "out", b"old");
+        assert!(aes_decrypt_file(&enc, &dst, &"00".repeat(32)).is_err());
+        assert_eq!(std::fs::read(dst).unwrap(), b"old");
+    }
+
+    #[test]
+    fn persian_tar_round_trip() {
+        let dir = tmp_dir("persian_tar");
+        let name = format!("{}.jpg", "ب".repeat(60));
+        let source = write_file(&dir, &name, b"photo");
+        let archive = dir.join("photos.tar.gz");
+        tar_create(&archive, &[source]).unwrap();
+        let out = dir.join("out");
+        tar_extract(&archive, &out).unwrap();
+        assert_eq!(std::fs::read(out.join(name)).unwrap(), b"photo");
     }
 
     #[test]

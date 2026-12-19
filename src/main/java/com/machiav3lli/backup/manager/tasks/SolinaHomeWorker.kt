@@ -42,12 +42,22 @@ class SolinaHomeWorker(context: Context, params: WorkerParameters) :
                 hasPermission(ctx, Manifest.permission.READ_MEDIA_VIDEO)
         } else hasPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE)
         val results = mutableListOf<kotlin.Result<ExportResult>>()
-        if (category == null || category == "system") results.add(writeSystemSnapshot(ctx))
+        val destination = runCatching { com.machiav3lli.backup.utils.backupDirConfigured }.getOrNull()
+            ?: return Result.failure()
+        fun record(key: String, result: kotlin.Result<ExportResult>) {
+            results.add(result)
+            val success = result.getOrNull()?.verified == true
+            val editor = ctx.getSharedPreferences("solina_results", Context.MODE_PRIVATE).edit()
+                .putBoolean("$destination/$key/failed", !success)
+            if (success) editor.putLong("$destination/$key/time", System.currentTimeMillis())
+            editor.apply()
+        }
+        if (category == null || category == "system") record("system", writeSystemSnapshot(ctx))
         if (category == "contacts" || category == null && hasPermission(ctx, Manifest.permission.READ_CONTACTS))
-            results.add(exportContactsVCard(ctx))
+            record("contacts", exportContactsVCard(ctx))
         if (category == "media" || category == null && mediaPermission) {
             if (!mediaPermission) return Result.failure()
-            results.add(copyMediaToBackup(ctx) { done, total ->
+            record("media", copyMediaToBackup(ctx) { done, total ->
                 if (isStopped) throw kotlinx.coroutines.CancellationException()
                 if (done == total || done % 10 == 0)
                     setProgressAsync(workDataOf("done" to done, "total" to total))
@@ -68,6 +78,7 @@ class SolinaHomeWorker(context: Context, params: WorkerParameters) :
         ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED
 
     companion object {
+        const val TAG = "solina_exports"
         private const val NAME = "solina_home_periodic"
 
         suspend fun submit(
@@ -77,6 +88,7 @@ class SolinaHomeWorker(context: Context, params: WorkerParameters) :
         ): kotlin.Result<ExportResult> = runCatching {
             val manager = WorkManager.getInstance(context.applicationContext)
             val work = OneTimeWorkRequestBuilder<SolinaHomeWorker>()
+                .addTag(TAG)
                 .setInputData(workDataOf("category" to category)).build()
             val name = "solina_manual_$category"
             manager.enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, work).result.get()
@@ -94,6 +106,7 @@ class SolinaHomeWorker(context: Context, params: WorkerParameters) :
 
         fun enqueueDaily() {
             val req = PeriodicWorkRequestBuilder<SolinaHomeWorker>(24, TimeUnit.HOURS)
+                .addTag(TAG)
                 .setConstraints(
                     Constraints.Builder().setRequiresBatteryNotLow(true).build()
                 )

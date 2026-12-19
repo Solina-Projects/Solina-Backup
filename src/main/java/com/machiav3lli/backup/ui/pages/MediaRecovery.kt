@@ -26,6 +26,7 @@ internal fun ExportPrivacy() {
 @Composable
 internal fun MediaRecovery(enabled: Boolean, refresh: String?) {
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val scope = rememberCoroutineScope()
     var versions by remember { mutableStateOf(emptyList<String>()) }
     var selected by remember { mutableStateOf("") }
@@ -47,7 +48,7 @@ internal fun MediaRecovery(enabled: Boolean, refresh: String?) {
             preview = withContext(Dispatchers.IO) {
                 runCatching { previewSnapshot(selected, previous) }.getOrNull()
             }
-            if (preview == null) message = context.getString(R.string.solina_index_error)
+            if (preview == null) message = resources.getString(R.string.solina_index_error)
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -63,8 +64,8 @@ internal fun MediaRecovery(enabled: Boolean, refresh: String?) {
                             restoreSnapshot(context, version, StorageFile.fromUri(doc))
                         }.getOrNull()
                     }
-                    message = if (count != null) context.getString(R.string.solina_restored_files, count)
-                        else context.getString(R.string.solina_restore_interrupted)
+                    message = if (count != null) resources.getString(R.string.solina_restored_files, count)
+                        else resources.getString(R.string.solina_restore_interrupted)
                 } finally { busy = false }
             }
         }

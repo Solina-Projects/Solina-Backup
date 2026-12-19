@@ -60,6 +60,8 @@ internal data class OverviewUiState(
     val stats: CategoryStats?,
     val volume: BackupVolume?,
     val storageConfigured: Boolean,
+    val exporting: Boolean = false,
+    val failedExports: List<OverviewCategory> = emptyList(),
 ) {
     val isRoot: Boolean get() = rootMode == true
 }
@@ -147,7 +149,7 @@ internal fun OverviewContent(
                     Text(
                         text = state.lastBackupMillis?.let {
                             stringResource(R.string.solina_last_backup, formatBackupDate(it))
-                        } ?: stringResource(R.string.solina_never_backed_up),
+                        } ?: stringResource(if (stats == null) R.string.solina_unknown else R.string.solina_never_backed_up),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -159,6 +161,18 @@ internal fun OverviewContent(
                     tint = if (state.isRoot) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.tertiary
                 )
+            }
+        }
+
+        if (state.exporting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        state.failedExports.forEach { category ->
+            val title = stringResource(when (category) {
+                OverviewCategory.MEDIA -> R.string.solina_cat_media
+                OverviewCategory.CONTACTS -> R.string.solina_cat_contacts
+                else -> R.string.solina_cat_system
+            })
+            OutlinedButton(onClick = { onOpenCategory(category) }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.solina_backup_failed, title), color = MaterialTheme.colorScheme.error)
             }
         }
 

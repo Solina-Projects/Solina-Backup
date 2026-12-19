@@ -93,7 +93,11 @@ jobs:
       # not recorded fails here instead of shipping silently. Lint runs against
       # lint-baseline.xml: the pre-existing debt is frozen, new issues fail.
       - name: Unit tests, screenshot tests, lint + debug APK
-        run: ./gradlew :testDebugUnitTest :verifyRoborazziDebug :lintDebug :assembleDebug --stacktrace
+        run: |
+          ./gradlew :testDebugUnitTest :verifyRoborazziDebug :lintDebug :assembleDebug --stacktrace || {
+            grep 'Error:' build/reports/lint-results-debug.txt || true
+            exit 1
+          }
 
       # Keep screenshot diffs and test reports available when verification fails.
       - name: Upload UI test diagnostics
@@ -102,6 +106,7 @@ jobs:
         with:
           name: solina-ui-test-diagnostics
           path: |
+            build/reports/lint-results-debug.*
             build/outputs/roborazzi/**
             build/reports/tests/testDebugUnitTest/**
             build/test-results/testDebugUnitTest/**

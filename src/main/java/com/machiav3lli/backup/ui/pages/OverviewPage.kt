@@ -132,6 +132,7 @@ fun OverviewPage(
     homeVM: HomeVM = koinNeoViewModel(),
 ) {
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val activity = LocalActivity.current as NeoActivity
     val scope = rememberCoroutineScope()
     val openPage = LocalOpenMainPage.current
@@ -148,6 +149,11 @@ fun OverviewPage(
     var openStorageChooser by remember { mutableStateOf(false) }
     var showRootInfo by remember { mutableStateOf(false) }
     var quickSheet by remember { mutableStateOf(false) }
+    val work = remember(context) {
+        androidx.work.WorkManager.getInstance(context).getWorkInfosByTagFlow(SolinaHomeWorker.TAG)
+    }.collectAsStateWithLifecycle(initialValue = emptyList()).value
+    var lastExport by remember { mutableStateOf<Long?>(null) }
+    var failed by remember { mutableStateOf(emptyList<OverviewCategory>()) }
 
     fun refreshStorage() {
         scope.launch(Dispatchers.IO) {
@@ -156,6 +162,11 @@ fun OverviewPage(
             withContext(Dispatchers.Main) {
                 storage = volume
                 storageConfigured = configured
+                val dest = runCatching { com.machiav3lli.backup.utils.backupDirConfigured }.getOrNull()
+                val history = context.getSharedPreferences("solina_results", android.content.Context.MODE_PRIVATE)
+                val categories = listOf(OverviewCategory.MEDIA, OverviewCategory.CONTACTS, OverviewCategory.SYSTEM)
+                failed = categories.filter { history.getBoolean("$dest/${it.name.lowercase()}/failed", false) }
+                lastExport = categories.maxOf { history.getLong("$dest/${it.name.lowercase()}/time", 0L) }.takeIf { it > 0 }
             }
         }
     }
@@ -168,7 +179,8 @@ fun OverviewPage(
         refreshStorage()
     }
 
-    LaunchedEffect(mainState.packages) {
+    LaunchedEffect(mainState.packages, work.map { it.state }) {
+        refreshStorage()
         launch(Dispatchers.IO) {
             val computed = computeCategoryStats(context, mainState.packages)
             withContext(Dispatchers.Main) { stats = computed }
@@ -192,7 +204,7 @@ fun OverviewPage(
                     refreshStorage()
                     Toast.makeText(
                         context,
-                        context.getString(R.string.solina_backup_location_changed),
+                        resources.getString(R.string.solina_backup_location_changed),
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -221,7 +233,9 @@ fun OverviewPage(
     OverviewContent(
         state = OverviewUiState(
             rootMode = rootMode,
-            lastBackupMillis = stats?.lastBackupMillis,
+            lastBackupMillis = listOfNotNull(stats?.lastBackupMillis, lastExport).maxOrNull(),
+            exporting = work.any { it.state == androidx.work.WorkInfo.State.RUNNING },
+            failedExports = failed,
             stats = stats,
             volume = storage,
             storageConfigured = storageConfigured,
@@ -297,6 +311,7 @@ private fun StorageChooserDialog(
     onChoose: (BackupVolume) -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     var volumes by remember { mutableStateOf<List<BackupVolume>?>(null) }
     LaunchedEffect(Unit) {
         launch(Dispatchers.IO) {
@@ -382,6 +397,7 @@ private fun CategoryDialog(
     onOpenApps: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val activity = LocalActivity.current as NeoActivity
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf<String?>(null) }
@@ -401,8 +417,8 @@ private fun CategoryDialog(
             selectedModes = listOf(altModeToMode(ALT_MODE_DATA, true))
         )
         running = null
-        result = context.getString(R.string.solina_backup_started)
-        toast(context.getString(R.string.solina_backup_started))
+        result = resources.getString(R.string.solina_backup_started)
+        toast(resources.getString(R.string.solina_backup_started))
     }
 
     // Media runtime permission (Android 13+): request it when the user
@@ -412,7 +428,7 @@ private fun CategoryDialog(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { granted ->
         if (granted.isNotEmpty() && granted.values.all { it }) pendingMediaBackup = true
-        else toast(context.getString(R.string.solina_no_permission))
+        else toast(resources.getString(R.string.solina_no_permission))
     }
 
     fun runMediaBackup() {
@@ -443,9 +459,9 @@ private fun CategoryDialog(
                 mediaProgress = null
                 result = outcome.fold(
                     onSuccess = {
-                        context.getString(
+                        resources.getString(
                             R.string.solina_backup_done,
-                            context.getString(
+                            resources.getString(
                                 R.string.solina_cat_media_sub,
                                 it.count,
                                 formatBytes(context, it.bytes)
@@ -453,7 +469,7 @@ private fun CategoryDialog(
                         )
                     },
                     onFailure = {
-                        context.getString(
+                        resources.getString(
                             R.string.solina_backup_failed,
                             solinaErrorText(context, it)
                         )
@@ -483,10 +499,10 @@ private fun CategoryDialog(
                 running = null
                 result = outcome.fold(
                     onSuccess = {
-                        context.getString(R.string.solina_contacts_imported, it.imported)
+                        resources.getString(R.string.solina_contacts_imported, it.imported)
                     },
                     onFailure = {
-                        context.getString(R.string.solina_backup_failed, solinaErrorText(context, it))
+                        resources.getString(R.string.solina_backup_failed, solinaErrorText(context, it))
                     }
                 )
                 toast(result ?: "")
@@ -494,9 +510,12 @@ private fun CategoryDialog(
         }
     } }
 
-    fun runContactsRestore() {
-        contactsRestorePicker.launch(arrayOf("text/vcard", "text/x-vcard", "text/*", "*/*"))
+    val writeContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) contactsRestorePicker.launch(arrayOf("*/*"))
+        else toast(resources.getString(R.string.solina_no_permission))
     }
+
+    fun runContactsRestore() = writeContacts.launch(Manifest.permission.WRITE_CONTACTS)
 
     fun runContactsBackup() {
         running = "contacts"
@@ -507,19 +526,23 @@ private fun CategoryDialog(
                 running = null
                 result = outcome.fold(
                     onSuccess = {
-                        context.getString(
+                        resources.getString(
                             R.string.solina_backup_done,
-                            context.getString(R.string.solina_cat_contacts_sub, it.count) +
+                            resources.getString(R.string.solina_cat_contacts_sub, it.count) +
                                 (it.sha256?.let { hash -> " · SHA-256 ${hash.take(12)}…" } ?: "")
                         )
                     },
                     onFailure = {
-                        context.getString(R.string.solina_backup_failed, solinaErrorText(context, it))
+                        resources.getString(R.string.solina_backup_failed, solinaErrorText(context, it))
                     }
                 )
                 toast(result ?: "")
             }
         }
+    }
+
+    val readContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) runContactsBackup() else toast(resources.getString(R.string.solina_no_permission))
     }
 
     fun runSystemSnapshot() {
@@ -531,14 +554,14 @@ private fun CategoryDialog(
                 running = null
                 result = outcome.fold(
                     onSuccess = {
-                        context.getString(
+                        resources.getString(
                             R.string.solina_backup_done,
                             it.fileName +
                                 (it.sha256?.let { hash -> " · SHA-256 ${hash.take(12)}…" } ?: "")
                         )
                     },
                     onFailure = {
-                        context.getString(R.string.solina_backup_failed, solinaErrorText(context, it))
+                        resources.getString(R.string.solina_backup_failed, solinaErrorText(context, it))
                     }
                 )
                 toast(result ?: "")
@@ -634,7 +657,7 @@ private fun CategoryDialog(
                                 val verified = verifyLatestMediaManifest()
                                 withContext(Dispatchers.Main) {
                                     running = null
-                                    result = context.getString(
+                                    result = resources.getString(
                                         if (verified) R.string.solina_verify_ok
                                         else R.string.solina_verify_failed
                                     )
@@ -693,7 +716,7 @@ private fun CategoryDialog(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Button(
-                        onClick = { runContactsBackup() },
+                        onClick = { readContacts.launch(Manifest.permission.READ_CONTACTS) },
                         enabled = running == null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -815,6 +838,7 @@ private fun QuickBackupSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val activity = LocalActivity.current as NeoActivity
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -835,19 +859,23 @@ private fun QuickBackupSheet(
         )
     } else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 
-    fun hasMediaPermission() = mediaPermissions.all {
+    fun hasPermission(permissions: List<String>) = permissions.all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { granted -> if (granted.isNotEmpty() && granted.values.all { it }) pendingMedia = true else result = context.getString(R.string.solina_no_permission) }
+    ) { granted -> if (granted.isNotEmpty() && granted.values.all { it }) pendingMedia = true else result = resources.getString(R.string.solina_no_permission) }
 
     fun runSelected() {
         val targets = selected
         if (targets.isEmpty() || running) return
-        if (QuickTarget.MEDIA in targets && !hasMediaPermission()) {
-            permissionLauncher.launch(mediaPermissions)
+        val required = buildList {
+            if (QuickTarget.MEDIA in targets) addAll(mediaPermissions.toList())
+            if (QuickTarget.CONTACTS in targets) add(Manifest.permission.READ_CONTACTS)
+        }
+        if (!hasPermission(required)) {
+            permissionLauncher.launch(required.toTypedArray())
             return
         }
         running = true
@@ -886,7 +914,7 @@ private fun QuickBackupSheet(
             withContext(Dispatchers.Main) {
                 running = false
                 result = failure ?: if (QuickTarget.APPS in targets || QuickTarget.MESSAGES in targets)
-                    context.getString(R.string.solina_queued, done) else context.getString(
+                    resources.getString(R.string.solina_queued, done) else resources.getString(
                     R.string.solina_quick_done,
                     done,
                     targets.size

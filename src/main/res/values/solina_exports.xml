@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Export screens currently ship English and Persian. Other locales use the English fallback. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="solina_queued">%1$d exports completed. Check the queue for app or message results.</string>
+    <string name="solina_plain">Media, contacts and the settings report will be saved without encryption.</string>
+    <string name="solina_private">Media, contacts and the settings report use the configured password. Keep it for recovery.</string>
+    <string name="solina_password_required">Set a password for Home exports or select no encryption.</string>
+    <string name="solina_index_error">Cannot open this snapshot. Check the password and storage.</string>
+    <string name="solina_restored_files">Restored and verified %1$d files.</string>
+    <string name="solina_restore_interrupted">Restore incomplete. Check the new folder, password and free space.</string>
+    <string name="solina_history">Media history and recovery</string>
+    <string name="solina_changes">Compared with the previous snapshot, %1$d new and %2$d removed unique files.</string>
+    <string name="solina_restore_detail">Files are verified and copied to a new folder. Existing files are kept. Decrypted copies will be readable.</string>
+    <string name="solina_restore_folder">Choose recovery location</string>
+    <string name="solina_partial_media">%1$d files failed. Retry to reuse verified files and finish this snapshot.</string>
+    <string name="solina_empty_media">No accessible media found. Check permissions and albums.</string>
+</resources>

@@ -286,8 +286,7 @@ class Test_BackupRestore {
     }
     */
 
-    fun checkRestore(toType: String, fromType: String) {
-        val compress = false
+    fun checkRestore(fromType: String, compress: Boolean) {
 
         backup(compress)
 
@@ -301,19 +300,12 @@ class Test_BackupRestore {
         Timber.w("#################### TAR ${archive.path}")
         runAsRoot("tar -tvzf ${quote(archive.path!!)}")
         val restoreAction = RestoreAppAction(context, null, shellHandler)
-        val restoreDir = RootFile(tempDir, "restore_$toType")
+        val restoreDir = RootFile(tempDir, "restore_${fromType}_$compress")
         restoreDir.mkdirs()
         runBlocking {
-            if (toType == "tarapi")
-                restoreAction.genericRestoreFromArchiveTarApi(
-                    "data", archive, restoreDir.toString(),
-                    compress, null, false, null, restoreCache
-                )
-            else
-                restoreAction.genericRestoreFromArchiveTarCmd(
-                    "data", archive, restoreDir.toString(),
-                    compress, null, false, null
-                )
+            restoreAction.genericRestoreFromArchive(
+                "data", archive, restoreDir.toString(), compress, null, false, null, restoreCache
+            )
         }
         Timber.w("#################### RES ${archive.path}")
         runAsRoot("ls -bAlZ ${restoreDir.escapedPath} | grep -v total | sort")
@@ -321,22 +313,14 @@ class Test_BackupRestore {
     }
 
     @Test
-    fun test_restore_tarapi_from_tarapi() {
-        checkRestore("tarapi", "tarapi")
-    }
+    fun stagedRestoreFromTarApi() = checkRestore("tarapi", false)
 
     @Test
-    fun test_restore_tarcmd_from_tarapi() {
-        checkRestore("tarcmd", "tarapi")
-    }
+    fun stagedRestoreFromCompressedTarApi() = checkRestore("tarapi", true)
 
     @Test
-    fun test_restore_tarapi_from_tarcmd() {
-        checkRestore("tarapi", "tarcmd")
-    }
+    fun stagedRestoreFromTarCmd() = checkRestore("tarcmd", false)
 
     @Test
-    fun test_restore_tarcmd_from_tarcmd() {
-        checkRestore("tarcmd", "tarcmd")
-    }
+    fun stagedRestoreFromCompressedTarCmd() = checkRestore("tarcmd", true)
 }
